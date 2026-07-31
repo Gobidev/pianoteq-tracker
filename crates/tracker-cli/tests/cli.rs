@@ -1,0 +1,135 @@
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use tracker_cli::{run, Args};
+
+fn vlq(mut v: u32) -> Vec<u8> {
+    let mut bytes = vec![(v as u8) & 0x7f];
+    v >>= 7;
+    while v > 0 {
+        bytes.insert(0, ((v as u8) & 0x7f) | 0x80);
+        v >>= 7;
+    }
+    bytes
+}
+
+/// Minimal type-0 SMF from `(delta, status, d1, d2)` events.
+fn midi_file(events: &[(u32, u8, u8, u8)]) -> Vec<u8> {
+    let mut track = Vec::new();
+    for (delta, status, d1, d2) in events {
+        track.extend(vlq(*delta));
+        track.push(*status);
+        track.push(*d1);
+        track.push(*d2);
+    }
+    track.extend(vlq(0));
+    track.extend_from_slice(&[0xff, 0x2f, 0x00]);
+
+    let mut out = Vec::new();
+    out.extend_from_slice(b"MThd");
+    out.extend_from_slice(&[0, 0, 0, 6, 0, 0, 0, 1, 1, 0xe0]);
+    out.extend_from_slice(b"MTrk");
+    out.extend_from_slice(&(track.len() as u32).to_be_bytes());
+    out.extend_from_slice(&track);
+    out
+}
+
+fn note_on(note: u8, vel: u8) -> (u32, u8, u8, u8) {
+    (0, 0x90, note, vel)
+}
+
+fn unique_dir(tag: &str) -> PathBuf {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    let n = COUNTER.fetch_add(1, Ordering::SeqCst);
+    std::env::temp_dir().join(format!(
+        "pianoteq-test-{}-{}-{}",
+        tag,
+        std::process::id(),
+        n
+    ))
+}
+
+fn write_midi(dir: &Path, name: &str, events: &[(u32, u8, u8, u8)]) {
+    let path = dir.join(name);
+    std::fs::write(&path, midi_file(events)).unwrap();
+}
+
+#[test]
+fn generates_html_from_fixture_tree() {
+    let dir = unique_dir("gen");
+    let input = dir.join("archive");
+    let output = dir.join("dashboard").join("index.html");
+    std::fs::create_dir_all(&input).unwrap();
+
+    // Two sessions on 2026-04-02, one on 2026-04-03, plus a malformed file.
+    write_midi(
+        &input,
+        "2026-04-02 1953 (Thursday) 3 notes, 60 seconds.mid",
+        &[note_on(60, 100), note_on(60, 50), note_on(72, 127)],
+    );
+    write_midi(
+        &input,
+        "2026-04-02 2000 (Thursday) 1 notes, 30 seconds.mid",
+        &[note_on(21, 1)],
+    );
+    write_midi(
+        &input,
+        "2026-04-03 0800 (Friday) 2 notes, 120 seconds.mid",
+        &[note_on(60, 64), note_on(108, 127)],
+    );
+    write_midi(&input, "garbage.mid", &[note_on(60, 100)]);
+    // Non-midi extension must be ignored.
+    std::fs::write(input.join("readme.txt"), "not midi").unwrap();
+
+    let args = Args {
+        input,
+        output: output.clone(),
+        jobs: 2,
+        verbose: 0,
+        wasm_dir: dir.join("no-wasm-here"),
+    };
+    run(&args).unwrap();
+
+    let html = std::fs::read_to_string(&output).unwrap();
+
+    // Embedded data reflects the three parsed sessions.
+    assert!(html.contains(r#""d":"2026-04-02""#));
+    assert!(html.contains(r#""d":"2026-04-03""#));
+    assert!(!html.contains(r#""d":"2026-04-01""#));
+
+    // Piano keyboard present (52 key-groups in the DOM).
+    assert_eq!(html.matches(r#"<div class="key-group">"#).count(), 52);
+    assert!(html.contains(r#"id="key-60""#));
+    assert!(html.contains(r#"id="key-108""#));
+
+    // All chart canvases present.
+    for id in [
+        "timeOfDayChart",
+        "dayOfWeekChart",
+        "calendarChart",
+        "punchcardChart",
+        "keyTrendChart",
+        "topNotesChart",
+        "weeklyChart",
+        "monthlyChart",
+    ] {
+        assert!(html.contains(&format!("id=\"{}\"", id)), "missing {id}");
+    }
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn errors_when_no_midi_files() {
+    let dir = unique_dir("empty");
+    std::fs::create_dir_all(&dir).unwrap();
+    let args = Args {
+        input: dir.clone(),
+        output: dir.join("index.html"),
+        jobs: 1,
+        verbose: 0,
+        wasm_dir: dir.join("no-wasm-here"),
+    };
+    assert!(run(&args).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}

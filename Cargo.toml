@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/tracker-core", "crates/tracker-cli", "crates/dashboard-wasm"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+version = "0.1.0"
+rust-version = "1.85"
+
+[workspace.dependencies]
+anyhow = "1"
+askama = "0.12"
+base64 = "0.22"
+chrono = { version = "0.4", features = ["serde"] }
+clap = { version = "4", features = ["derive", "env"] }
+env_logger = "0.11"
+log = "0.4"
+midly = "0.5"
+rayon = "1"
+regex = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
