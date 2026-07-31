@@ -1,0 +1,39 @@
+/// Generate the 88-key piano keyboard DOM, one div per key.
+///
+/// Reproduces the original layout: 52 key-groups, each holding a white key and
+/// (where applicable) a black key positioned at its right edge.
+pub fn piano_html() -> String {
+    const NOTE_NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+
+    let mut html = String::from("<div class=\"piano-container\"><div class=\"piano\">\n");
+    let mut note: i32 = 21;
+    while note <= 108 {
+        let n_mod = (note % 12) as usize;
+        let name = format!("{}{}", NOTE_NAMES[n_mod], (note / 12) - 1);
+        let has_black = matches!(n_mod, 0 | 2 | 5 | 7 | 9) && note < 108;
+
+        html.push_str("  <div class=\"key-group\">\n");
+        html.push_str(&format!(
+            "    <div id=\"key-{}\" class=\"white-key\" data-note=\"{}\" data-hits=\"0\"></div>\n",
+            note, name
+        ));
+
+        if has_black {
+            let black_note = note + 1;
+            let black_mod = (black_note % 12) as usize;
+            let black_name = format!("{}{}", NOTE_NAMES[black_mod], (black_note / 12) - 1);
+            html.push_str(&format!(
+                "    <div id=\"key-{}\" class=\"black-key\" data-note=\"{}\" data-hits=\"0\"></div>\n",
+                black_note, black_name
+            ));
+            note += 2;
+        } else {
+            note += 1;
+        }
+        html.push_str("  </div>\n");
+    }
+    html.push_str("</div></div>");
+    html
+}

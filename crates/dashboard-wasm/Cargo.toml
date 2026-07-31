@@ -1,0 +1,29 @@
+[package]
+name = "dashboard-wasm"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+tracker-core = { path = "../tracker-core" }
+wasm-bindgen = "=0.2.126"
+js-sys = "=0.3.103"
+web-sys = { version = "=0.3.103", features = [
+    "CanvasRenderingContext2d",
+    "CssStyleDeclaration",
+    "HtmlCanvasElement",
+    "HtmlElement",
+    "Window",
+    "Document",
+    "DomRect",
+    "Element",
+    "EventTarget",
+    "MouseEvent",
+    "Event",
+] }
+chrono = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }

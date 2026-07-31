@@ -1,0 +1,88 @@
+//! Color scales shared across charts (kept in sync with the previous UI).
+
+/// Practice-time intensity scale used by the 1-year calendar heatmap.
+/// Buckets in minutes, matching the previous `practiceVisualMap`.
+pub fn calendar_color(minutes: f64) -> &'static str {
+    if minutes <= 0.0 {
+        "#ebedf0"
+    } else if minutes <= 15.0 {
+        "#a7f3d0"
+    } else if minutes <= 45.0 {
+        "#34d399"
+    } else if minutes <= 90.0 {
+        "#10b981"
+    } else {
+        "#047857"
+    }
+}
+
+/// Punchcard heatmap gradient (low -> high), matching the previous
+/// `inRange` palette.
+pub fn punchcard_color(t: f64) -> String {
+    let palette = [
+        "#f6faaa", "#FEE08B", "#FDAE61", "#F46D43", "#D53E4F", "#9E0142",
+    ];
+    let t = t.clamp(0.0, 1.0) * (palette.len() as f64 - 1.0);
+    let i = t.floor() as usize;
+    let j = (i + 1).min(palette.len() - 1);
+    let f = t - i as f64;
+    if f < 1e-9 {
+        return palette[i].to_string();
+    }
+    lerp_hex(palette[i], palette[j], f)
+}
+
+/// Velocity red/green scale (0=green .. 127=red), matching the previous piano.
+pub fn velocity_color(vel: f64) -> String {
+    let t = (vel / 127.0).clamp(0.0, 1.0);
+    if t < 0.5 {
+        let s = t / 0.5;
+        format!("rgb({}, 255, 0)", (255.0 * s).round() as i32)
+    } else {
+        let s = (t - 0.5) / 0.5;
+        format!("rgb(255, {}, 0)", (255.0 * (1.0 - s)).round() as i32)
+    }
+}
+
+/// Hits red intensity scale for the piano keyboard.
+pub fn hits_color(t: f64, is_black: bool) -> String {
+    if t <= 0.0 {
+        return if is_black {
+            "#000000".into()
+        } else {
+            "#ffffff".into()
+        };
+    }
+    let v = t.sqrt();
+    if is_black {
+        format!("rgb({}, 0, 0)", (60.0 + 195.0 * v).round() as i32)
+    } else {
+        format!(
+            "rgb(255, {}, {})",
+            (255.0 * (1.0 - v)).round() as i32,
+            (255.0 * (1.0 - v)).round() as i32
+        )
+    }
+}
+
+/// Key×time heatmap: translucent indigo with alpha proportional to intensity.
+/// The alpha blend adapts to both light and dark card backgrounds.
+pub fn key_heat_color(t: f64) -> String {
+    let a = 0.14 + 0.86 * t.clamp(0.0, 1.0);
+    format!("rgba(99, 102, 241, {:.3})", a)
+}
+
+fn lerp_hex(a: &str, b: &str, t: f64) -> String {
+    let (ar, ag, ab) = hex_rgb(a);
+    let (br, bg, bb) = hex_rgb(b);
+    let mix = |x: u8, y: u8| (x as f64 + (y as f64 - x as f64) * t).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", mix(ar, br), mix(ag, bg), mix(ab, bb))
+}
+
+fn hex_rgb(s: &str) -> (u8, u8, u8) {
+    let h = s.trim_start_matches('#');
+    let r = u8::from_str_radix(&h[0..2], 16).unwrap_or(0);
+    let g = u8::from_str_radix(&h[2..4], 16).unwrap_or(0);
+    let b = u8::from_str_radix(&h[4..6], 16).unwrap_or(0);
+    (r, g, b)
+}
