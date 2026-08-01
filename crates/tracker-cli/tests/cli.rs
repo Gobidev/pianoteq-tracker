@@ -87,6 +87,7 @@ fn generates_html_from_fixture_tree() {
         jobs: 2,
         verbose: 0,
         wasm_dir: dir.join("no-wasm-here"),
+        watch: false,
     };
     run(&args).unwrap();
 
@@ -129,7 +130,55 @@ fn errors_when_no_midi_files() {
         jobs: 1,
         verbose: 0,
         wasm_dir: dir.join("no-wasm-here"),
+        watch: false,
     };
     assert!(run(&args).is_err());
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn store_reconciles_incrementally() {
+    use tracker_cli::store::FileStore;
+
+    let dir = unique_dir("watch");
+    let input = dir.join("archive");
+    std::fs::create_dir_all(&input).unwrap();
+
+    write_midi(
+        &input,
+        "2026-04-02 1000 (Thursday) 2 notes, 60 seconds.mid",
+        &[note_on(60, 100), note_on(60, 50)],
+    );
+    write_midi(
+        &input,
+        "2026-04-03 1000 (Friday) 1 notes, 30 seconds.mid",
+        &[note_on(72, 64)],
+    );
+
+    let mut store = FileStore::scan(&input, 2);
+    assert_eq!(store.records().len(), 2);
+    assert_eq!(store.parsed_count(), 2);
+
+    // No changes -> nothing to re-parse.
+    assert!(!store.reconcile(&input, 2).unwrap());
+    assert_eq!(store.records().len(), 2);
+
+    // A new file appears -> re-parsed, dataset grows.
+    write_midi(
+        &input,
+        "2026-04-04 1000 (Saturday) 1 notes, 60 seconds.mid",
+        &[note_on(60, 1)],
+    );
+    assert!(store.reconcile(&input, 2).unwrap());
+    assert_eq!(store.records().len(), 3);
+
+    // A file disappears -> entry dropped, dataset shrinks.
+    std::fs::remove_file(input.join("2026-04-03 1000 (Friday) 1 notes, 30 seconds.mid")).unwrap();
+    assert!(store.reconcile(&input, 2).unwrap());
+    assert_eq!(store.records().len(), 2);
+
+    // Stable again.
+    assert!(!store.reconcile(&input, 2).unwrap());
+
     std::fs::remove_dir_all(&dir).ok();
 }

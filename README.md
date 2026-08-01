@@ -48,6 +48,17 @@ cargo run --release -p tracker-cli -- \
 
 `tracker-cli` scans the archive recursively, parses each `.mid` session, and embeds the aggregated data plus the WebAssembly charts into one `index.html`. Open it in any browser — no server required.
 
+### Watch Mode
+
+Add `--watch` to keep the dashboard in sync while you practice:
+
+```bash
+cargo run --release -p tracker-cli -- \
+    -i ~/.local/share/Modartt/Pianoteq/Archive -o index.html --watch
+```
+
+The tool watches the archive directory, debounces bursts of writes (Pianoteq saving a session), re-parses **only** the new/changed files, and regenerates `index.html` — so your browser just needs a refresh to show the latest practice. New files appear in the dashboard automatically; no manual re-run needed.
+
 ## Project Layout
 
 - `crates/tracker-core` — pure logic: MIDI parsing, session aggregation, ranges, streaks (no I/O; unit tested).

@@ -1,4 +1,6 @@
 pub mod piano;
+pub mod store;
+pub mod watch;
 
 use std::path::{Path, PathBuf};
 use std::time::Instant;
@@ -6,13 +8,11 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use askama::Template;
 use base64::Engine;
-use chrono::Duration;
 use clap::Parser;
 use log::{info, warn};
-use rayon::prelude::*;
-use walkdir::WalkDir;
 
-use tracker_core::{dashboard_data, parse_filename, parse_midi, Ingest, NoteData, SessionMeta};
+use store::FileStore;
+use tracker_core::{dashboard_data, DayRecord};
 
 /// Directory (default) containing the wasm-bindgen build outputs, relative to
 /// the workspace root. Override with `--wasm-dir` or `PIANOTEQ_WASM_DIR`.
@@ -45,6 +45,11 @@ pub struct Args {
     /// `dashboard_wasm_bg.wasm`) to inline into the page.
     #[arg(long, env = "PIANOTEQ_WASM_DIR", default_value = DEFAULT_WASM_DIR)]
     pub wasm_dir: PathBuf,
+
+    /// Keep running: watch the input directory and regenerate the dashboard
+    /// whenever MIDI files are added, changed, or removed.
+    #[arg(long)]
+    pub watch: bool,
 }
 
 fn default_jobs() -> usize {
@@ -67,35 +72,51 @@ pub fn init_logging(verbose: u8) {
 }
 
 /// Run the full dashboard pipeline: discover, parse, aggregate, render, write.
+/// With `--watch`, keeps running and regenerates on archive changes.
 pub fn run(args: &Args) -> Result<()> {
     let start = Instant::now();
 
-    let files = find_midi(&args.input);
-    if files.is_empty() {
-        anyhow::bail!("no .mid files found under '{}'", args.input.display());
-    }
-    info!(
-        "Found {} MIDI files under '{}'",
-        files.len(),
-        args.input.display()
-    );
+    // The wasm glue + base64 are constant across regenerations — load once.
+    let wasm = load_wasm(&args.wasm_dir);
+    let mut store = FileStore::scan(&args.input, args.jobs);
 
-    let parsed = parse_files(&files, args.jobs);
-    info!(
-        "Parsed {} sessions in {:.2}s",
-        parsed.len(),
-        start.elapsed().as_secs_f64()
-    );
-
-    let mut ingest = Ingest::new();
-    for (meta, data) in &parsed {
-        ingest.add(meta, data);
+    if store.is_empty() {
+        if args.watch {
+            warn!(
+                "no .mid files found under '{}'; dashboard will be empty until new files appear",
+                args.input.display()
+            );
+        } else {
+            anyhow::bail!("no .mid files found under '{}'", args.input.display());
+        }
+    } else {
+        info!(
+            "Parsed {} sessions in {:.2}s",
+            store.parsed_count(),
+            start.elapsed().as_secs_f64()
+        );
     }
-    let records = ingest.finish();
+
+    build_and_write(args, &store, &wasm)?;
+
+    if args.watch {
+        watch::watch(args, &mut store, &wasm)?;
+    }
+    Ok(())
+}
+
+/// Rebuild the dashboard HTML from the store and write it to `args.output`.
+pub fn build_and_write(
+    args: &Args,
+    store: &FileStore,
+    wasm: &Option<(String, String)>,
+) -> Result<()> {
+    let start = Instant::now();
+
+    let records: Vec<DayRecord> = store.records();
     let data = dashboard_data(&records);
     let json = serde_json::to_string(&data).context("serialize dashboard data")?;
-
-    let html = render_html(&json, &data.generated_at, load_wasm(&args.wasm_dir));
+    let html = render_html(&json, &data.generated_at, wasm.clone());
 
     if let Some(parent) = args.output.parent() {
         if !parent.as_os_str().is_empty() {
@@ -125,52 +146,6 @@ pub fn run(args: &Args) -> Result<()> {
         last.map(|d| d.to_string())
     );
     Ok(())
-}
-
-/// Recursively collect `*.mid` file paths under `input`.
-pub fn find_midi(input: &Path) -> Vec<PathBuf> {
-    WalkDir::new(input)
-        .into_iter()
-        .filter_map(Result::ok)
-        .filter(|e| {
-            e.file_type().is_file()
-                && e.path()
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("mid"))
-        })
-        .map(|e| e.into_path())
-        .collect()
-}
-
-/// Parse every file in parallel into `(meta, note_data)` pairs.
-fn parse_files(files: &[PathBuf], jobs: usize) -> Vec<(SessionMeta, NoteData)> {
-    rayon::ThreadPoolBuilder::new()
-        .num_threads(jobs.max(1))
-        .build_global()
-        .ok();
-    files
-        .par_iter()
-        .filter_map(|path| parse_file(path))
-        .collect()
-}
-
-fn parse_file(path: &Path) -> Option<(SessionMeta, NoteData)> {
-    let name = path.file_name()?.to_str()?;
-    let (start, notes, seconds) = parse_filename(name)?;
-    let bytes = std::fs::read(path).ok()?;
-    let data = match parse_midi(&bytes) {
-        Ok(d) => d,
-        Err(e) => {
-            log::warn!("failed to parse MIDI {}: {}", path.display(), e);
-            return None;
-        }
-    };
-    let meta = SessionMeta {
-        start,
-        end: start + Duration::seconds(seconds as i64),
-        notes,
-    };
-    Some((meta, data))
 }
 
 #[derive(Template)]
