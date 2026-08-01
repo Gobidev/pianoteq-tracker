@@ -16,9 +16,13 @@ all: index
 test-cdp: index
 	scripts/cdp/run.sh
 
+# dashboard-wasm depends on tracker-core, so edits in either crate must
+# trigger a fresh wasm build (and thus fresh glue via wasm-bindgen).
+DASHBOARD_SRCS := $(shell find crates/dashboard-wasm crates/tracker-core -name '*.rs')
+
 wasm: $(WASM_DIR)/dashboard_wasm.js $(WASM_DIR)/dashboard_wasm_bg.wasm
 
-$(TARGET_DIR)/$(WASM_TARGET)/release/dashboard_wasm.wasm:
+$(TARGET_DIR)/$(WASM_TARGET)/release/dashboard_wasm.wasm: $(DASHBOARD_SRCS)
 	$(CARGO) build --release --target $(WASM_TARGET) -p dashboard-wasm
 
 $(WASM_DIR)/dashboard_wasm.js $(WASM_DIR)/dashboard_wasm_bg.wasm: $(TARGET_DIR)/$(WASM_TARGET)/release/dashboard_wasm.wasm
