@@ -6,7 +6,7 @@ use chrono::{Datelike, Duration, NaiveDate};
 
 use crate::canvas::Canvas;
 use crate::charts::{fmt_time, Theme};
-use crate::color::calendar_color;
+use crate::color::{calendar_color, calendar_color_scaled};
 
 const MONTHS: [&str; 12] = [
     "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -55,6 +55,19 @@ fn geometry(w: f64, h: f64, days: &[(String, f64)]) -> Option<GridGeom> {
 
 /// ISO date string under `(x, y)`, if any.
 pub fn date_at(w: f64, h: f64, days: &[(String, f64)], x: f64, y: f64) -> Option<String> {
+    cell_rect(w, h, days, x, y).map(|(_, _, _, _, d)| d)
+}
+
+/// Pixel rect (x, y, w, h) + ISO date of the cell under `(x, y)`, if any. Feeds
+/// the JS hover/drag highlight overlay, which draws the same geometry as the
+/// rendered squares.
+pub fn cell_rect(
+    w: f64,
+    h: f64,
+    days: &[(String, f64)],
+    x: f64,
+    y: f64,
+) -> Option<(f64, f64, f64, f64, String)> {
     let g = geometry(w, h, days)?;
     if x < g.x0 || y < g.y0 {
         return None;
@@ -68,7 +81,13 @@ pub fn date_at(w: f64, h: f64, days: &[(String, f64)], x: f64, y: f64) -> Option
     if date < g.start || date > g.end {
         return None;
     }
-    Some(date.format("%Y-%m-%d").to_string())
+    Some((
+        g.x0 + c as f64 * g.cell,
+        g.y0 + r as f64 * g.cell,
+        g.cell,
+        g.cell,
+        date.format("%Y-%m-%d").to_string(),
+    ))
 }
 
 /// Tooltip for the cell under `(x, y)`: date + practice minutes.
@@ -95,8 +114,10 @@ pub fn hit_test(w: f64, h: f64, days: &[(String, f64)], x: f64, y: f64) -> Optio
     Some(format!("{} — {}", key, fmt_time(minutes)))
 }
 
-/// Draw a 365-day heatmap ending at the most recent record.
-pub fn calendar(canvas: &dyn Canvas, days: &[(String, f64)], theme: &Theme) {
+/// Draw a 365-day heatmap ending at the most recent record. When `rescale` is
+/// set (key filter active) the color buckets are scaled to the strongest day so
+/// sparse per-key minutes still span the full ramp.
+pub fn calendar(canvas: &dyn Canvas, days: &[(String, f64)], rescale: bool, theme: &Theme) {
     let (w, h) = canvas.size();
     let Some(g) = geometry(w, h, days) else {
         canvas.text("No data", w / 2.0, h / 2.0, theme.muted, 12.0, "center");
@@ -104,6 +125,7 @@ pub fn calendar(canvas: &dyn Canvas, days: &[(String, f64)], theme: &Theme) {
     };
 
     let by_day: HashMap<&str, f64> = days.iter().map(|(d, m)| (d.as_str(), *m)).collect();
+    let max_value = days.iter().map(|(_, m)| *m).fold(0.0, f64::max);
     let gap = if g.cell >= 4.0 { 2.0 } else { 1.0 };
 
     // Weekday labels on the left.
@@ -142,6 +164,8 @@ pub fn calendar(canvas: &dyn Canvas, days: &[(String, f64)], theme: &Theme) {
             let minutes = by_day.get(key.as_str()).copied().unwrap_or(0.0);
             let color = if minutes <= 0.0 {
                 theme.heat_empty
+            } else if rescale {
+                calendar_color_scaled(minutes, max_value)
             } else {
                 calendar_color(minutes)
             };

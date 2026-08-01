@@ -2,7 +2,9 @@
 
 pub mod bars;
 pub mod calendar;
+pub mod cumulative;
 pub mod hbars;
+pub mod histogram;
 pub mod keygrid;
 pub mod line;
 pub mod polar;
@@ -64,10 +66,14 @@ pub fn fmt_count(n: u64) -> String {
     out
 }
 
-/// Format minutes the way the previous JS `formatTime` did.
+/// Format minutes the way the previous JS `formatTime` did, except sub-minute
+/// values (possible under a sparse key filter) are shown in seconds.
 pub fn fmt_time(minutes: f64) -> String {
     if minutes <= 0.0 {
         return "0m".to_string();
+    }
+    if minutes < 1.0 {
+        return format!("{}s", (minutes * 60.0).round() as i64);
     }
     if minutes >= 60.0 {
         let h = (minutes / 60.0).floor() as i64;
@@ -82,6 +88,8 @@ pub fn fmt_time(minutes: f64) -> String {
 }
 
 /// Pick a clean axis step (1/2/5 × 10^k) so that `max / step` ≈ target ticks.
+/// Steps below one (minutes) are allowed so sparsely key-filtered charts scale
+/// to their real (sub-minute) maximums.
 pub fn nice_step(max_value: f64, target_ticks: usize) -> f64 {
     if max_value <= 0.0 {
         return 1.0;
@@ -98,7 +106,7 @@ pub fn nice_step(max_value: f64, target_ticks: usize) -> f64 {
     } else {
         10.0
     };
-    (nice * mag).max(1.0)
+    (nice * mag).max(1e-9)
 }
 
 /// Draw faint horizontal gridlines + y-axis labels; returns the step used.
@@ -133,6 +141,7 @@ pub fn hit_test(
     stats: &RangeStats,
     daily: &[(String, f64)],
     monthly: &[(String, f64)],
+    sessions_secs: &[u32],
     x: f64,
     y: f64,
 ) -> Option<String> {
@@ -155,6 +164,11 @@ pub fn hit_test(
             let values: Vec<f64> = monthly.iter().map(|(_, v)| *v).collect();
             bars::hit_test(w, h, &labels, &values, x, y)
         }
+        "cumulativeChart" => cumulative::hit_test(w, h, &stats.weekly, x, y),
+        "histogramChart" => {
+            let counts = histogram::counts(sessions_secs);
+            histogram::hit_test(w, h, &counts, x, y)
+        }
         _ => None,
     }
 }
@@ -164,8 +178,10 @@ pub fn render_all(app: &App) {
     let dataset = app.dataset.borrow();
     let stats: RangeStats = dataset.range_stats();
     let monthly = dataset.monthly();
-    let daily = dataset.daily_minutes();
+    let daily = dataset.calendar_minutes();
+    let sessions_secs = dataset.sessions_secs_for_key();
     let theme = Theme::new(*app.dark.borrow());
+    let filter = *app.key_filter.borrow();
     drop(dataset);
 
     for (id, _el, canvas) in &app.canvases {
@@ -179,15 +195,20 @@ pub fn render_all(app: &App) {
                     .collect();
                 bars::vertical(canvas, &labels, &stats.day_of_week, "#10b981", &theme);
             }
-            "calendarChart" => calendar::calendar(canvas, &daily, &theme),
+            "calendarChart" => calendar::calendar(canvas, &daily, filter.is_some(), &theme),
             "punchcardChart" => punchcard::punchcard(canvas, &stats.punchcard, &theme),
             "topNotesChart" => hbars::hbars(canvas, &stats.top_notes, &theme),
-            "keyTrendChart" => keygrid::keygrid(canvas, &stats.key_weeks, &theme),
+            "keyTrendChart" => keygrid::keygrid(canvas, &stats.key_weeks, filter, &theme),
             "weeklyChart" => line::weekly(canvas, &stats.weekly, &theme),
             "monthlyChart" => {
                 let labels: Vec<String> = monthly.iter().map(|(m, _)| m.clone()).collect();
                 let values: Vec<f64> = monthly.iter().map(|(_, v)| *v).collect();
                 bars::vertical(canvas, &labels, &values, "#8b5cf6", &theme);
+            }
+            "cumulativeChart" => cumulative::cumulative(canvas, &stats.weekly, &theme),
+            "histogramChart" => {
+                let counts = histogram::counts(&sessions_secs);
+                histogram::histogram(canvas, &counts, &theme);
             }
             _ => {}
         }

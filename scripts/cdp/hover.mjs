@@ -87,6 +87,27 @@ await new Promise((r) => setTimeout(r, 80));
 t = await tip();
 check('calendar tooltip', t.display === 'block' && t.text.includes('—'), t.text);
 
+// 5b. Cumulative (week label) + histogram (bucket label) + hero sparkline.
+await ev(`window.__hover('cumulativeChart', 0.5, 0.5)`);
+await new Promise((r) => setTimeout(r, 80));
+t = await tip();
+check('cumulative tooltip', t.display === 'block' && t.text.includes('total'), t.text);
+
+await ev(`window.__hover('histogramChart', 0.1, 0.5)`);
+await new Promise((r) => setTimeout(r, 80));
+t = await tip();
+check('histogram tooltip', t.display === 'block' && t.text.includes('sessions'), t.text);
+
+// Hero sparkline tooltip (drawn in JS).
+await ev(`(() => {
+  const c = document.getElementById('heroSpark');
+  const r = c.getBoundingClientRect();
+  c.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + r.width * 0.5, clientY: r.top + 5, bubbles: true }));
+})()`);
+await new Promise((r) => setTimeout(r, 80));
+t = await tip();
+check('hero sparkline tooltip', t.display === 'block' && /\d{4}-\d{2}-\d{2}/.test(t.text), t.text);
+
 // 6. No uncaught console exceptions.
 check('no console errors', logs.length === 0, logs.slice(0, 3).join('; '));
 

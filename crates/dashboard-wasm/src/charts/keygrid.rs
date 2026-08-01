@@ -56,8 +56,14 @@ pub fn hit_test(
     }
 }
 
-/// Draw the note × week hit-count heatmap.
-pub fn keygrid(canvas: &dyn Canvas, key_weeks: &[(String, [u64; 88])], theme: &Theme) {
+/// Draw the note × week hit-count heatmap. If `highlight` is set (a filtered
+/// MIDI note), its row is tinted so it stands out.
+pub fn keygrid(
+    canvas: &dyn Canvas,
+    key_weeks: &[(String, [u64; 88])],
+    highlight: Option<u8>,
+    theme: &Theme,
+) {
     let (w, h) = canvas.size();
     let (x0, y0, plot_w, plot_h) = plot_area(w, h);
 
@@ -75,6 +81,18 @@ pub fn keygrid(canvas: &dyn Canvas, key_weeks: &[(String, [u64; 88])], theme: &T
 
     let cell_w = plot_w / key_weeks.len() as f64;
     let cell_h = plot_h / ROWS as f64;
+
+    if let Some(midi) = highlight {
+        let row = (108 - midi) as usize;
+        canvas.fill_rect(
+            x0,
+            y0 + row as f64 * cell_h,
+            plot_w,
+            cell_h,
+            "rgba(124, 156, 247, 0.18)",
+        );
+    }
+
     let max_value = key_weeks
         .iter()
         .map(|(_, arr)| arr.iter().copied().max().unwrap_or(0))

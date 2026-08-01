@@ -11,6 +11,8 @@ const CH = [
   'topNotesChart',
   'weeklyChart',
   'monthlyChart',
+  'histogramChart',
+  'cumulativeChart',
 ];
 
 const port = Number(process.env.CDP_PORT || '9333');
@@ -51,44 +53,80 @@ check('piano data-hits', /[\d,]+/.test(key.hits) && Number(key.hits.replace(/,/g
 check('piano data-pct', typeof key.pct === 'string' && key.pct.endsWith('%'), key.pct);
 check('piano data-vel', Number(key.vel) > 0, key.vel);
 
-// 3. All-time metric cards are populated. To assert exact values for your own
-//    archive, set PIANOTEQ_METRICS_BASELINE to pipe-separated expected tokens,
-//    e.g.  PIANOTEQ_METRICS_BASELINE='10h 0m|3|1,234' make test-cdp
+// 3. All-time metric cards are populated, and the wasm metric math matches a
+//    reference computation done directly over `window.DATA` (the embedded
+//    records), so a regression in the aggregation is caught without any manual
+//    baseline values.
 await ev(`document.getElementById('btn-all').click()`);
 await new Promise((r) => setTimeout(r, 300));
-const metrics = await ev(
-  `JSON.stringify([...document.querySelectorAll('.metric-value')].map(e => e.innerText).join(' | '))`,
+const metrics = JSON.parse(await ev(`window.pianoteq.metrics()`));
+const expected = JSON.parse(
+  await ev(`JSON.stringify((() => {
+  const recs = window.DATA.records;
+  let practice_time = 0, sessions = 0, total_notes = 0, max_session = 0;
+  for (const r of recs) {
+    practice_time += r.secs;
+    sessions += r.sessions;
+    total_notes += r.notes;
+    max_session = Math.max(max_session, r.max);
+  }
+  const active_days = recs.length;
+  const avg_session = sessions > 0 ? Math.round(practice_time / sessions) : 0;
+  const keys_per_min = practice_time > 0 ? Math.round(total_notes / (practice_time / 60) * 10) / 10 : 0;
+  const now = new Date();
+  const tstr = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  const uniq = [...new Set(recs.map(r => r.d))].sort();
+  const dayN = (s) => Math.floor(Date.parse(s + 'T00:00:00') / 86400000);
+  let best = 0, cur = 0;
+  if (uniq.length) {
+    let run = 1; best = 1;
+    for (let i = 1; i < uniq.length; i++) {
+      if (dayN(uniq[i]) - dayN(uniq[i - 1]) === 1) { run++; best = Math.max(best, run); } else run = 1;
+    }
+    const last = uniq[uniq.length - 1];
+    if (dayN(tstr) - dayN(last) <= 1) {
+      cur = 1;
+      for (let i = uniq.length - 1; i > 0; i--) {
+        if (dayN(uniq[i]) - dayN(uniq[i - 1]) === 1) cur++; else break;
+      }
+    }
+  }
+  return { practice_time, sessions, active_days, max_session, total_notes, avg_session, keys_per_min, streak_now: cur, streak_best: best };
+})())`),
 );
-const baseline = process.env.PIANOTEQ_METRICS_BASELINE;
-if (baseline) {
-  const tokens = baseline.split('|').map((t) => t.trim());
-  check('all-time metrics match baseline', tokens.every((t) => metrics.includes(t)), metrics);
-} else {
-  const populated = JSON.parse(
-    await ev(
-      `JSON.stringify([...document.querySelectorAll('.metric-value')].map(e => e.innerText !== '—'))`,
-    ),
-  );
-  check('all-time metric cards populated', populated.every(Boolean), metrics);
-}
+const metricFields = Object.keys(expected);
+check(
+  'all-time metrics match DATA-derived reference',
+  metricFields.every((f) => metrics[f] === expected[f]),
+  metricFields.map((f) => f + '=' + metrics[f] + (metrics[f] === expected[f] ? '' : ' (want ' + expected[f] + ')')).join(', '),
+);
+const populated = await ev(
+  `JSON.stringify([...document.querySelectorAll('.metric-value')].map(e => e.innerText !== '—'))`,
+);
+check('all-time metric cards populated', JSON.parse(populated).every(Boolean), JSON.parse(populated).join(','));
 
-// 4. Clicking a calendar day jumps the date picker.
+// 4. Clicking a calendar day jumps the range picker.
 await ev(`(() => {
   const c = document.getElementById('calendarChart');
   const r = c.getBoundingClientRect();
   c.dispatchEvent(new MouseEvent('click', { clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.28, bubbles: true }));
 })()`);
 await new Promise((r) => setTimeout(r, 200));
-const picked = await ev(`document.getElementById('custom-date').value`);
+const picked = await ev(`document.getElementById('custom-start').value`);
 check('calendar click sets date picker', /^\d{4}-\d{2}-\d{2}$/.test(picked), picked);
+await ev(`document.getElementById('btn-all').click()`);
+await new Promise((r) => setTimeout(r, 200));
 
-// 5. Dark toggle applies + re-renders charts + persists.
+// 5. Dark mode (default is dark): toggle to light and back; charts + storage
+//    follow. Checks are default-agnostic.
 const before = await ev(`document.getElementById('calendarChart').toDataURL().slice(-32)`);
+const initialTheme = await ev(`document.documentElement.dataset.theme`);
 await ev(`document.getElementById('theme-toggle').click()`);
 await new Promise((r) => setTimeout(r, 300));
-check('dark toggle applied', (await ev(`document.documentElement.dataset.theme`)) === 'dark');
-check('charts re-rendered for dark', before !== (await ev(`document.getElementById('calendarChart').toDataURL().slice(-32)`)));
-check('theme persisted', (await ev(`localStorage.getItem('pianoteq-theme')`)) === 'dark');
+const flipped = await ev(`document.documentElement.dataset.theme`);
+check('theme toggle flips', flipped !== initialTheme, initialTheme + ' -> ' + flipped);
+check('charts re-rendered on toggle', before !== (await ev(`document.getElementById('calendarChart').toDataURL().slice(-32)`)));
+check('theme persisted', (await ev(`localStorage.getItem('pianoteq-theme')`)) === flipped);
 await ev(`document.getElementById('theme-toggle').click()`);
 await new Promise((r) => setTimeout(r, 300));
 
@@ -97,8 +135,191 @@ await ev(`window.pianoteq.set_piano_mode('velocity')`);
 await new Promise((r) => setTimeout(r, 150));
 const velBg = await ev(`document.getElementById('key-60').style.backgroundColor`);
 check('velocity mode recolors key-60', velBg.includes('255'), velBg);
+await ev(`window.pianoteq.set_piano_mode('hits')`);
+await new Promise((r) => setTimeout(r, 150));
 
-// 7. No uncaught console exceptions.
+// 7. Hero summary populated for the range.
+await ev(`document.getElementById('btn-all').click()`);
+await new Promise((r) => setTimeout(r, 300));
+const heroAll = JSON.parse(
+  await ev(`JSON.stringify({ time: document.getElementById('hero-time').innerText, delta: document.getElementById('hero-delta').innerText })`),
+);
+check('hero shows practice time', /\d+h/.test(heroAll.time), heroAll.time);
+check('all-time has no previous period', heroAll.delta === '', heroAll.delta);
+await ev(`document.getElementById('btn-month').click()`);
+await new Promise((r) => setTimeout(r, 300));
+const heroMonth = JSON.parse(
+  await ev(`JSON.stringify({ time: document.getElementById('hero-time').innerText, delta: document.getElementById('hero-delta').innerText })`),
+);
+check('hero month shows previous-period delta', heroMonth.delta.includes('vs previous'), heroMonth.delta);
+await ev(`document.getElementById('btn-all').click()`);
+await new Promise((r) => setTimeout(r, 200));
+
+// 8. Cross-filter: clicking a piano key filters + re-scales charts, and clears.
+const calBefore = await ev(`document.getElementById('calendarChart').toDataURL()`);
+const dowBefore = await ev(`document.getElementById('dayOfWeekChart').toDataURL()`);
+await ev(`(() => {
+  const k = document.getElementById('key-60');
+  k.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+})()`);
+await new Promise((r) => setTimeout(r, 250));
+const filterChip = await ev(`document.getElementById('filter-chip').innerText`);
+check('key filter chip appears', filterChip.includes('C4'), filterChip);
+const calFiltered = await ev(`document.getElementById('calendarChart').toDataURL()`);
+check('calendar re-scales on filter', calFiltered !== calBefore);
+const dowFiltered = await ev(`document.getElementById('dayOfWeekChart').toDataURL()`);
+check('day-of-week adheres to filter', dowFiltered !== dowBefore);
+const filteredTime = Number(JSON.parse(await ev(`window.pianoteq.metrics()`)).practice_time);
+check('metrics filter to the key', filteredTime > 0 && filteredTime < 357417, 'minutes=' + filteredTime);
+await ev(`document.getElementById('clear-filter').click()`);
+await new Promise((r) => setTimeout(r, 250));
+check('filter clears', (await ev(`document.getElementById('filter-chip').classList.contains('hidden')`)));
+const calAfter = await ev(`document.getElementById('calendarChart').toDataURL()`);
+check('calendar restores after clear', calAfter === calBefore);
+
+// 8b. Filtering by a rarely-played key must still render every chart: fractional
+//     minutes keep sub-minute per-key values from rounding to zero.
+await ev(`(() => {
+  let best = null, midi = null;
+  for (const k of document.querySelectorAll('.white-key, .black-key')) {
+    const hits = Number(k.dataset.hits.replace(/,/g, ''));
+    if (hits > 0 && (!best || hits < best)) { best = hits; midi = Number(k.id.replace('key-', '')); }
+  }
+  document.getElementById('key-' + midi).dispatchEvent(new MouseEvent('click', { bubbles: true }));
+})()`);
+await new Promise((r) => setTimeout(r, 250));
+const sparseName = await ev(`window.pianoteq.current_key()`);
+const sparseCoverage = JSON.parse(
+  await ev(`JSON.stringify(['timeOfDayChart','dayOfWeekChart','weeklyChart','punchcardChart','calendarChart'].map(id => {
+    const ctx = document.getElementById(id).getContext('2d');
+    const d = ctx.getImageData(0, 0, ctx.canvas.width, ctx.canvas.height).data;
+    let sum = 0;
+    for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+    return sum / d.length * 4 / 255;
+  }))`),
+);
+check('sparse key filter renders charts', sparseCoverage.every((v) => v > 0.01), 'key=' + sparseName + ' [' + sparseCoverage.map((v) => v.toFixed(2)).join(', ') + ']');
+await ev(`document.getElementById('clear-filter').click()`);
+await new Promise((r) => setTimeout(r, 250));
+
+// 9. The range picker button reflects the range; no URL hash state is kept.
+await ev(`document.getElementById('btn-all').click()`);
+await new Promise((r) => setTimeout(r, 200));
+const pickerLabel = await ev(`document.getElementById('range-picker-btn').innerText`);
+check('range picker shows All Time', pickerLabel === 'All Time', pickerLabel);
+const noHash = await ev(`location.hash`);
+check('no url hash state', noHash === '', noHash);
+
+// 9b. Brush-to-select on the calendar: pointerdown + pointerup across cells
+//     sets a date range in the picker (and suppresses the click handler).
+//     x∈[0.62,0.9] at weekday row y=0.25 spans Apr–Jun 2026 (archive data).
+await ev(`(() => {
+  const c = document.getElementById('calendarChart');
+  const r = c.getBoundingClientRect();
+  c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.62, clientY: r.top + r.height * 0.25, bubbles: true }));
+  window.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + r.width * 0.9, clientY: r.top + r.height * 0.25, bubbles: true }));
+})()`);
+await new Promise((r) => setTimeout(r, 200));
+const brushRange = JSON.parse(
+  await ev(`JSON.stringify([document.getElementById('custom-start').value, document.getElementById('custom-end').value])`),
+);
+check(
+  'calendar brush sets range',
+  /^\d{4}-\d{2}-\d{2}$/.test(brushRange[0]) && /^\d{4}-\d{2}-\d{2}$/.test(brushRange[1]) && brushRange[0] < brushRange[1],
+  brushRange.join(' → '),
+);
+const brushTime = Number(JSON.parse(await ev(`window.pianoteq.metrics()`)).practice_time);
+check('calendar brush filters charts', brushTime > 0 && brushTime < 357417, 'minutes=' + brushTime);
+await ev(`document.getElementById('btn-all').click()`);
+await new Promise((r) => setTimeout(r, 200));
+
+// 9b2. Calendar hover affordance: hovering a square lights the overlay.
+await ev(`(() => {
+  const c = document.getElementById('calendarChart');
+  const r = c.getBoundingClientRect();
+  c.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.28, bubbles: true }));
+})()`);
+await new Promise((r) => setTimeout(r, 80));
+const overlayLit = await ev(`(() => {
+  const o = document.querySelector('.cal-overlay');
+  const ctx = o.getContext('2d');
+  const d = ctx.getImageData(0, 0, o.width, o.height).data;
+  let sum = 0;
+  for (let i = 0; i < d.length; i += 4) sum += d[i] + d[i + 1] + d[i + 2];
+  return sum / d.length * 4 / 255;
+})()`);
+check('calendar hover highlights a square', overlayLit > 0.0005, 'mean=' + overlayLit.toFixed(4));
+await ev(`document.getElementById('calendarChart').dispatchEvent(new MouseEvent('mouseleave', { bubbles: true }))`);
+await new Promise((r) => setTimeout(r, 60));
+
+// 9c. Brush on the weekly trend: week-start to end-of-week range.
+await ev(`(() => {
+  const c = document.getElementById('weeklyChart');
+  const r = c.getBoundingClientRect();
+  c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.2, clientY: r.top + r.height * 0.5, bubbles: true }));
+  window.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + r.width * 0.8, clientY: r.top + r.height * 0.5, bubbles: true }));
+})()`);
+await new Promise((r) => setTimeout(r, 200));
+const weekRange = JSON.parse(
+  await ev(`JSON.stringify([document.getElementById('custom-start').value, document.getElementById('custom-end').value])`),
+);
+check(
+  'weekly brush sets Monday→Sunday range',
+  /^\d{4}-\d{2}-\d{2}$/.test(weekRange[0]) && /^\d{4}-\d{2}-\d{2}$/.test(weekRange[1]) && weekRange[0] < weekRange[1],
+  weekRange.join(' → '),
+);
+const weekTime = Number(JSON.parse(await ev(`window.pianoteq.metrics()`)).practice_time);
+check('weekly brush filters charts', weekTime > 0 && weekTime < 357417, 'minutes=' + weekTime);
+await ev(`document.getElementById('btn-all').click()`);
+
+// 9d. Empty state: a future range with no practice shows the notice.
+await ev(`(() => {
+  document.getElementById('custom-start').value = '2030-01-01';
+  document.getElementById('custom-end').value = '2030-01-31';
+  applyRangeInputs();
+})()`);
+await new Promise((r) => setTimeout(r, 250));
+check(
+  'empty range shows notice',
+  !(await ev(`document.getElementById('empty-notice').classList.contains('hidden')`)),
+);
+await ev(`document.getElementById('btn-all').click()`);
+await new Promise((r) => setTimeout(r, 250));
+check(
+  'non-empty range hides notice',
+  (await ev(`document.getElementById('empty-notice').classList.contains('hidden')`)),
+);
+
+// 9e. All-time hero-sub shows a friendly label, not raw epoch dates.
+const heroSub = await ev(`document.getElementById('hero-sub').innerText`);
+check('all-time hero-sub friendly', heroSub.includes('Full archive'), heroSub);
+
+// 9f. The calendar range picker popup: open, click two dates, range applies.
+await ev(`toggleRangePicker()`);
+await new Promise((r) => setTimeout(r, 120));
+const popupShown = await ev(`!document.getElementById('range-popup').classList.contains('hidden')`);
+check('range picker popup opens', popupShown);
+const cells = await ev(`JSON.stringify([...document.querySelectorAll('#popup-grid .popup-day:not(.popup-head)')].map(c => c.textContent))`);
+check('range picker shows day cells', JSON.parse(cells).length >= 28, cells.slice(0, 40));
+await ev(`(() => {
+  const days = [...document.querySelectorAll('#popup-grid .popup-day:not(.popup-head)')];
+  days[0].click();
+  days[10].click();
+})()`);
+await new Promise((r) => setTimeout(r, 250));
+const pickerRange = JSON.parse(
+  await ev(`JSON.stringify([document.getElementById('custom-start').value, document.getElementById('custom-end').value])`),
+);
+check(
+  'range picker sets a range',
+  /^\d{4}-\d{2}-\d{2}$/.test(pickerRange[0]) && /^\d{4}-\d{2}-\d{2}$/.test(pickerRange[1]) && pickerRange[0] < pickerRange[1],
+  pickerRange.join(' → '),
+);
+check('popup closes after picking', await ev(`document.getElementById('range-popup').classList.contains('hidden')`));
+await ev(`document.getElementById('btn-all').click()`);
+await new Promise((r) => setTimeout(r, 200));
+
+// 10. No uncaught console exceptions.
 check('no console errors', logs.length === 0, logs.slice(0, 3).join('; '));
 
 close();

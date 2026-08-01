@@ -18,7 +18,7 @@ thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
 }
 
-const CHART_IDS: [&str; 8] = [
+const CHART_IDS: [&str; 10] = [
     "timeOfDayChart",
     "dayOfWeekChart",
     "calendarChart",
@@ -27,6 +27,8 @@ const CHART_IDS: [&str; 8] = [
     "topNotesChart",
     "weeklyChart",
     "monthlyChart",
+    "histogramChart",
+    "cumulativeChart",
 ];
 
 struct App {
@@ -34,6 +36,7 @@ struct App {
     canvases: Vec<(String, HtmlCanvasElement, WasmCanvas)>,
     mode: RefCell<String>,
     dark: RefCell<bool>,
+    key_filter: RefCell<Option<u8>>,
     tooltip: HtmlElement,
 }
 
@@ -76,6 +79,7 @@ pub fn init(data_json: &str) -> Result<(), JsValue> {
         canvases,
         mode: RefCell::new("hits".to_string()),
         dark: RefCell::new(false),
+        key_filter: RefCell::new(None),
         tooltip,
     });
 
@@ -147,9 +151,11 @@ fn hover(app: &App, ev: &MouseEvent) {
         )
     };
     let stats = app.dataset.borrow().range_stats();
-    let daily = app.dataset.borrow().daily_minutes();
+    let daily = app.dataset.borrow().calendar_minutes();
     let monthly = app.dataset.borrow().monthly();
-    let Some(text) = charts::hit_test(&id, w, h, &stats, &daily, &monthly, x, y) else {
+    let sessions_secs = app.dataset.borrow().sessions_secs_for_key();
+    let Some(text) = charts::hit_test(&id, w, h, &stats, &daily, &monthly, &sessions_secs, x, y)
+    else {
         app.tooltip.style().set_property("display", "none").ok();
         return;
     };
@@ -213,6 +219,139 @@ pub fn set_piano_mode(mode: &str) {
     });
 }
 
+/// The active piano heatmap mode ("hits" | "velocity").
+#[wasm_bindgen]
+pub fn current_piano_mode() -> String {
+    let mut out = "hits".to_string();
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            out = app.mode.borrow().clone();
+        }
+    });
+    out
+}
+
+/// Cross-filter every chart to a single MIDI key. Days that never played that
+/// key stay empty in the calendar (re-scaled); the key is highlighted on the
+/// piano and the key×week grid, and all derived series are re-scaled.
+#[wasm_bindgen]
+pub fn set_key_filter(midi: u8) {
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            *app.key_filter.borrow_mut() = Some(midi);
+            app.dataset.borrow_mut().set_key_filter(midi);
+            charts::render_all(app);
+            render_piano(app);
+            app.tooltip.style().set_property("display", "none").ok();
+        }
+    });
+}
+
+/// Like [`set_key_filter`] but by note name, e.g. `"C4"` or `"F#3"`.
+#[wasm_bindgen]
+pub fn set_key_filter_name(name: &str) {
+    if let Some(midi) = midi_from_name(name) {
+        set_key_filter(midi);
+    }
+}
+
+/// The currently filtered key's note name, or `""` when no filter is active.
+#[wasm_bindgen]
+pub fn current_key() -> String {
+    let mut out = String::new();
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            if let Some(midi) = *app.key_filter.borrow() {
+                out = tracker_core::note_name(midi);
+            }
+        }
+    });
+    out
+}
+
+/// Remove any active key filter.
+#[wasm_bindgen]
+pub fn clear_filter() {
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            *app.key_filter.borrow_mut() = None;
+            app.dataset.borrow_mut().clear_key_filter();
+            charts::render_all(app);
+            render_piano(app);
+            app.tooltip.style().set_property("display", "none").ok();
+        }
+    });
+}
+
+/// Map a scientific pitch name (`C4`, `F#3`, …) to a MIDI note number.
+fn midi_from_name(name: &str) -> Option<u8> {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let name = name.trim();
+    if name.len() < 2 {
+        return None;
+    }
+    let (letter, oct) = name.split_at(name.len() - 1);
+    let octave: i32 = oct.parse().ok()?;
+    let n = NAMES.iter().position(|&x| x == letter)? as i32;
+    let midi = 12 * (octave + 1) + n;
+    (21..=108).contains(&midi).then_some(midi as u8)
+}
+
+/// Headline hero data for the current range: practice seconds, the previous
+/// equal-length period (for a delta), and the last 12 weekly totals (for the
+/// sparkline). JSON: `{practice_time, prev_time, weekly}` where `weekly` is
+/// `[[weekStartISO, minutes], …]` newest-first. All values are key-filtered.
+#[wasm_bindgen]
+pub fn hero() -> String {
+    let mut out = String::new();
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            let ds = app.dataset.borrow();
+            let practice_time: u64 = ds
+                .filtered()
+                .map(|r| (r.secs as f64 * ds.share(r)) as u64)
+                .sum();
+
+            let prev_time = previous_period_time(&ds);
+
+            let weekly = ds.weekly_points(12);
+            let json = serde_json::json!({
+                "practice_time": practice_time,
+                "prev_time": prev_time,
+                "weekly": weekly,
+            });
+            out = json.to_string();
+        }
+    });
+    out
+}
+
+/// Practice seconds in the equal-length period immediately before the range.
+fn previous_period_time(ds: &Dataset) -> Option<u64> {
+    use chrono::NaiveDate;
+    let (start, end) = ds.range();
+    let start = NaiveDate::parse_from_str(start, "%Y-%m-%d").ok()?;
+    let end = NaiveDate::parse_from_str(end, "%Y-%m-%d").ok()?;
+    if start <= NaiveDate::from_ymd_opt(1970, 1, 1)? {
+        return None;
+    }
+    let span = end - start;
+    let ps = start - span - chrono::Duration::days(1);
+    let pe = start - chrono::Duration::days(1);
+    Some(
+        ds.all()
+            .filter(|r| {
+                NaiveDate::parse_from_str(&r.d, "%Y-%m-%d")
+                    .map(|d| d >= ps && d <= pe)
+                    .unwrap_or(false)
+            })
+            .map(|r| (r.secs as f64 * ds.share(r)) as u64)
+            .sum(),
+    )
+}
+
 /// Switch chart chrome (axis text, grid lines, empty cells) between the light
 /// and dark themes and re-render everything.
 #[wasm_bindgen]
@@ -234,11 +373,61 @@ pub fn calendar_date_at(x: f64, y: f64) -> String {
     let mut result = String::new();
     APP.with(|slot| {
         if let Some(app) = slot.borrow().as_deref() {
-            let daily = app.dataset.borrow().daily_minutes();
+            let daily = app.dataset.borrow().calendar_minutes();
             for (id, _canvas, ctx) in &app.canvases {
                 if id == "calendarChart" {
                     let (w, h) = ctx.size();
                     if let Some(d) = charts::calendar::date_at(w, h, &daily, x, y) {
+                        result = d;
+                    }
+                    break;
+                }
+            }
+        }
+    });
+    result
+}
+
+/// Pixel rect (x, y, w, h) + ISO date of the calendar cell under `(x, y)`, or
+/// empty string outside any cell. JSON: `{"x":..,"y":..,"w":..,"h":..,"d":"iso"}`.
+/// Drives the JS hover/drag highlight overlay on the GitHub-style grid.
+#[wasm_bindgen]
+pub fn calendar_cell_rect(x: f64, y: f64) -> String {
+    let mut result = String::new();
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            let daily = app.dataset.borrow().calendar_minutes();
+            for (id, _canvas, ctx) in &app.canvases {
+                if id == "calendarChart" {
+                    let (w, h) = ctx.size();
+                    if let Some((cx, cy, cw, ch, d)) =
+                        charts::calendar::cell_rect(w, h, &daily, x, y)
+                    {
+                        result = serde_json::json!({
+                            "x": cx, "y": cy, "w": cw, "h": ch, "d": d
+                        })
+                        .to_string();
+                    }
+                    break;
+                }
+            }
+        }
+    });
+    result
+}
+
+/// ISO week-start string under the x position `x` in the weekly chart, or
+/// empty string. Used by the JS brush handler to select a week range.
+#[wasm_bindgen]
+pub fn weekly_date_at(x: f64, _y: f64) -> String {
+    let mut result = String::new();
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            let stats = app.dataset.borrow().range_stats();
+            for (id, _canvas, ctx) in &app.canvases {
+                if id == "weeklyChart" {
+                    let (w, h) = ctx.size();
+                    if let Some(d) = charts::line::week_at(w, h, &stats.weekly, x) {
                         result = d;
                     }
                     break;
@@ -267,11 +456,14 @@ pub fn metrics() -> String {
             let mut max_session = 0u32;
             let mut total_notes = 0u64;
             for r in &records {
-                practice_time += r.secs as u64;
-                sessions += r.sessions as u64;
-                active_days += 1;
-                max_session = max_session.max(r.max);
-                total_notes += r.notes as u64;
+                let share = ds.share(r);
+                if share > 0.0 {
+                    active_days += 1;
+                    max_session = max_session.max(r.max);
+                }
+                practice_time += (r.secs as f64 * share) as u64;
+                sessions += (r.sessions as f64 * share).round() as u64;
+                total_notes += (r.notes as f64 * share).round() as u64;
             }
 
             let avg_session = if sessions > 0 {
@@ -287,6 +479,7 @@ pub fn metrics() -> String {
 
             let dates: Vec<chrono::NaiveDate> = records
                 .iter()
+                .filter(|r| ds.share(r) > 0.0)
                 .filter_map(|r| chrono::NaiveDate::parse_from_str(&r.d, "%Y-%m-%d").ok())
                 .collect();
             let (streak_now, streak_best) = tracker_core::streak_over_dates(&dates, today_local());
@@ -361,6 +554,21 @@ fn render_piano(app: &App) {
         el.set_attribute("data-hits", &charts::fmt_count(c)).ok();
         el.set_attribute("data-vel", &avg_vel.to_string()).ok();
         el.set_attribute("data-pct", &format!("{:.1}%", pct)).ok();
+
+        // Share bar under the key: this key's share of all hits.
+        let share = if total_count > 0 {
+            (c as f64 / total_count as f64 * 100.0).min(100.0)
+        } else {
+            0.0
+        };
+        if let Some(bar) = document.get_element_by_id(&format!("keybar-{}", midi)) {
+            let _ = bar.set_attribute("style", &format!("width: {:.1}%", share));
+        }
+
+        // Highlight the cross-filtered key.
+        let filtered = *app.key_filter.borrow() == Some(midi);
+        el.set_attribute("data-filtered", if filtered { "1" } else { "0" })
+            .ok();
 
         let (value, _display) = if mode == "velocity" {
             (avg_vel as f64, String::new())

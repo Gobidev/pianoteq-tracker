@@ -10,13 +10,15 @@ The original Python version took ~28 s to scan a real 1,597-file archive. The Ru
 
 ## Features
 
-- **Quick Stats & Custom Date Selection**: practice time, sessions, active days, longest session, total notes, average session, streak (now/best) and keys-per-minute for Today, This Week, This Month, All Time, or any custom Day/Week. Use the left/right arrow buttons to scroll through time.
-- **88-Key Interactive Heatmap**: per-key hit counts or average velocity, colored live by hover mode, with hover tooltips showing hits, share of total, and average velocity.
-- **GitHub-Style Contribution Calendar**: practice time per day over the last year; hover any day for its exact minutes and click to jump the date picker to it.
+- **Quick Stats & Custom Date Selection**: practice time, sessions, active days, longest session, total notes, average session, streak (now/best) and keys-per-minute for Today, This Week, This Month, All Time, or any custom range. Pick a range with the calendar popup (click a start day, then an end day), the 7d/30d/1y presets, the left/right shift arrows, or by dragging across the calendar/weekly trend charts.
+- **Hero Summary**: the range's practice time as a big number, a delta vs the previous period of equal length, and a weekly bar sparkline — hover a bar for that week's exact total.
+- **88-Key Interactive Heatmap**: per-key hit counts or average velocity, colored live by hover mode, with hover tooltips showing hits, share of total, and average velocity. Click a key to **cross-filter** the whole dashboard (Esc or the chip's ✕ clears it).
+- **Key Cross-Filtering**: filtering by a note re-scales the time-of-day, day-of-week, weekly trend, punchcard, session-length histogram, cumulative curve, the hero/metrics, and the GitHub calendar (days that never played the key stay empty; the rest re-color relative to the strongest day). Note-specific intensity is per-key minutes approximated from each day's share of hits, kept at full precision so even rarely-played keys (e.g. C8) still render and re-scale to their real maximum.
+- **GitHub-Style Contribution Calendar**: practice time per day over the last year; hover any day for its exact minutes (the square highlights), click to jump the date picker, drag to brush-select a range (the region highlights while dragging).
 - **Key Usage Over Time**: a heatmap of all 88 keys (rows) across every week (columns), so you can spot register trends at a glance.
 - **Punchcard & Polar Charts**: time-of-day and day-of-week practice patterns.
-- **Per-Timeframe Analysis**: top-10 notes, weekly trend with a 7-day rolling average, and monthly totals.
-- **Dark Mode**: one-click toggle (persisted), re-theming the whole page including every chart.
+- **Per-Timeframe Analysis**: top-10 notes, weekly trend with a 7-day rolling average, monthly totals, and a cumulative practice-hours curve.
+- **Dark Mode (default)**: one-click toggle (persisted in `localStorage`), re-theming the whole page including every chart. Keyboard shortcuts: `1–4` timeframes, `←/→` shift, `t` theme, `Esc` clear filter.
 
 ## Requirements
 
@@ -63,7 +65,19 @@ The tool watches the archive directory, debounces bursts of writes (Pianoteq sav
 
 - `crates/tracker-core` — pure logic: MIDI parsing, session aggregation, ranges, streaks (no I/O; unit tested).
 - `crates/tracker-cli` — the `pianoteq_tracker` binary: archive scanning, HTML generation, wasm embedding.
-- `crates/dashboard-wasm` — WASM chart rendering: canvas abstraction, color scales, and the 8 chart modules + piano/keyboard coloring.
+- `crates/dashboard-wasm` — WASM chart rendering: canvas abstraction, color scales, and the 10 chart modules + piano/keyboard coloring.
+
+## CDP Tests
+
+Browser end-to-end tests run against the generated `index.html` over the Chrome DevTools Protocol:
+
+```bash
+node scripts/cdp/smoke.mjs   # renders, filters, brushes, themes, empty states
+node scripts/cdp/hover.mjs   # tooltip content/position across all charts
+node scripts/cdp/dark.mjs    # dark default + light persistence
+```
+
+Each suite needs a reachable Chrome (default CDP port `9333`; see `scripts/cdp/helpers.mjs`).
 
 ## Data Parity Note
 

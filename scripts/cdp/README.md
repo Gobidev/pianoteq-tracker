@@ -48,7 +48,7 @@ All three accept an optional path argument (default `index.html`).
 
 | Suite   | Verifies |
 |---------|----------|
-| `smoke` | All 8 canvases have pixel content; piano keys carry `data-hits`/`data-pct`/`data-vel`; all-time metric cards; calendar-day click sets the date picker; dark toggle re-renders charts and persists; velocity mode recolors keys; zero console exceptions. |
+| `smoke` | All 10 canvases have pixel content; piano keys carry `data-hits`/`data-pct`/`data-vel`; all-time metric cards match a `window.DATA` reference; calendar-day click sets the date picker; key filter re-scales and clears; a sparse key still renders every chart; calendar hover lights the overlay square; dark toggle re-renders charts and persists; velocity mode recolors keys; brush/range-picker wiring; zero console exceptions. |
 | `hover` | Tooltips appear over the piano (content above the cursor), weekly trend, monthly totals, punchcard, key-usage heatmap and calendar; empty chart margins hide the tooltip; zero console exceptions. |
 | `dark`  | Theme starts light, persists through `localStorage` + reload, dark backgrounds apply, charts render in dark; zero console exceptions. |
 
@@ -58,7 +58,6 @@ All three accept an optional path argument (default `index.html`).
 |-------------|--------------|----------------------------------|
 | `CHROME_BIN`| `chromium`   | Browser binary to launch.        |
 | `CDP_PORT`  | `9333/9334/9335` | DevTools debugging port (per suite). |
-| `PIANOTEQ_METRICS_BASELINE` | unset | Pipe-separated expected metric-card tokens (`smoke.mjs`); when unset, the suite only checks the cards are populated. |
 
 ## Notes
 
@@ -66,7 +65,10 @@ All three accept an optional path argument (default `index.html`).
   killed after each suite.
 - Coordinates in the hover tests are relative fractions of each canvas, so
   they stay valid across layout tweaks.
-- `smoke.mjs` does not hardcode any personal data. If you want exact-value
-  assertions against your own archive, pass `PIANOTEQ_METRICS_BASELINE` (see
-  the config table) — it defaults to a privacy-safe "cards are populated"
-  check.
+- The all-time metric cards are checked against a reference computation done
+  directly over the page's embedded `window.DATA` (records), so a regression in
+  the WASM metric aggregation is caught with no manual baseline values. Nothing
+  in the suites hardcodes personal archive data.
+- A sparse-key cross-filter check picks the least-played key with any hits and
+  asserts every chart still renders pixel content (sub-minute values are kept
+  as fractional minutes instead of rounding to zero).

@@ -2,12 +2,13 @@ use std::collections::HashMap;
 
 use chrono::{Duration, NaiveDate, Timelike};
 
-use crate::model::{DayRecord, NoteData, QuickStats, SessionMeta, NUM_KEYS};
+use crate::model::{DayRecord, NoteData, QuickStats, SessionMeta, SessionRecord, NUM_KEYS};
 
 /// Accumulator that merges parsed sessions into per-day [`DayRecord`]s.
 #[derive(Default)]
 pub struct Ingest {
     days: HashMap<NaiveDate, DayAcc>,
+    sessions: Vec<SessionRecord>,
 }
 
 #[derive(Clone)]
@@ -59,6 +60,11 @@ impl Ingest {
                 day.vel_sums[i] += v;
             }
         }
+        self.sessions.push(SessionRecord {
+            start: meta.start,
+            end: meta.end,
+            notes: meta.notes,
+        });
 
         let mut curr = meta.start;
         while curr < meta.end {
@@ -77,7 +83,13 @@ impl Ingest {
     }
 
     /// Finalize into chronologically sorted daily records.
-    pub fn finish(self) -> Vec<DayRecord> {
+    pub fn finish(mut self) -> Vec<DayRecord> {
+        self.sessions.sort_by_key(|s| s.start);
+        let mut by_date: HashMap<NaiveDate, Vec<SessionRecord>> = HashMap::new();
+        for s in &self.sessions {
+            by_date.entry(s.start.date()).or_default().push(*s);
+        }
+
         let mut days: Vec<(NaiveDate, DayAcc)> = self.days.into_iter().collect();
         days.sort_by_key(|(date, _)| *date);
         days.into_iter()
@@ -90,6 +102,7 @@ impl Ingest {
                 hits: acc.hits,
                 vel_sums: acc.vel_sums,
                 hour_buckets: acc.hour_buckets,
+                session_records: by_date.remove(&date).unwrap_or_default(),
             })
             .collect()
     }
@@ -257,6 +270,45 @@ mod tests {
         );
         assert_eq!(records[1].duration, 60);
         assert_eq!(records[1].hour_buckets[0], 60);
+    }
+
+    #[test]
+    fn collects_session_records() {
+        let mut ingest = Ingest::new();
+        ingest.add(
+            &session(ndt(2026, 4, 2, 19, 53, 0), ndt(2026, 4, 2, 19, 54, 0), 2),
+            &data(&[(60, 2)]),
+        );
+        ingest.add(
+            &session(ndt(2026, 4, 3, 8, 5, 0), ndt(2026, 4, 3, 8, 35, 0), 3),
+            &data(&[(72, 3)]),
+        );
+        ingest.add(
+            &session(ndt(2026, 4, 2, 23, 59, 0), ndt(2026, 4, 3, 0, 1, 0), 4),
+            &data(&[(60, 4)]),
+        );
+
+        let records = ingest.finish();
+        // Apr 2 has two sessions (incl. the midnight crosser, start-date attr.).
+        assert_eq!(records[0].session_records.len(), 2);
+        assert_eq!(records[0].session_records[0].notes, 2);
+        assert_eq!(records[0].session_records[1].notes, 4);
+        assert_eq!(records[1].session_records.len(), 1);
+
+        // JSON conversion: start-attr date, seconds-from-midnight, duration.
+        let data = crate::dashboard_data(&records);
+        assert_eq!(data.sessions.len(), 3);
+        let s = &data.sessions[0];
+        assert_eq!(s.d, "2026-04-02");
+        assert_eq!(s.start_secs, 19 * 3600 + 53 * 60);
+        assert_eq!(s.secs, 60);
+        assert_eq!(s.notes, 2);
+        let mid = &data.sessions[1];
+        assert_eq!(mid.d, "2026-04-02");
+        assert_eq!(mid.start_secs, 23 * 3600 + 59 * 60);
+        assert_eq!(mid.secs, 120);
+        // Sessions are chronologically sorted by start time.
+        assert_eq!(data.sessions[2].d, "2026-04-03");
     }
 
     #[test]

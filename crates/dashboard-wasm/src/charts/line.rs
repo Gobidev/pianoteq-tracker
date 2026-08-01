@@ -30,6 +30,25 @@ pub fn hit_test(w: f64, h: f64, weeks: &[(String, f64)], x: f64, y: f64) -> Opti
     Some(format!("{}: {}", key, fmt_time(*v)))
 }
 
+/// Week-start ISO string under the x position `x` in the weekly chart
+/// (y is ignored — brushing selects a week column).
+pub fn week_at(w: f64, _h: f64, weeks: &[(String, f64)], x: f64) -> Option<String> {
+    if weeks.is_empty() {
+        return None;
+    }
+    let plot_w = (w - MARGIN_LEFT - MARGIN_RIGHT).max(1.0);
+    if x < MARGIN_LEFT || x > MARGIN_LEFT + plot_w {
+        return None;
+    }
+    let n = weeks.len();
+    let i = if n > 1 {
+        (((x - MARGIN_LEFT) / plot_w) * (n - 1) as f64).round() as usize
+    } else {
+        0
+    };
+    weeks.get(i.min(n - 1)).map(|(key, _)| key.clone())
+}
+
 /// Draw the weekly practice-time trend (`weeks` is sorted by week start).
 pub fn weekly(canvas: &dyn Canvas, weeks: &[(String, f64)], theme: &Theme) {
     let (w, h) = canvas.size();

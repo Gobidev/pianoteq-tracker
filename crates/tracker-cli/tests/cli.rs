@@ -98,6 +98,15 @@ fn generates_html_from_fixture_tree() {
     assert!(html.contains(r#""d":"2026-04-03""#));
     assert!(!html.contains(r#""d":"2026-04-01""#));
 
+    // Per-session records are embedded too (3 sessions + their start times).
+    assert!(html.contains(r#""start_secs":71580"#)); // 1953 -> 19*3600+53*60
+    assert!(html.contains(r#""start_secs":7200"#)); // 2000
+    assert!(html.contains(r#""start_secs":28800"#)); // 0800
+    assert!(html.contains(r#""secs":60"#));
+    assert!(html.contains(r#""secs":30"#));
+    assert!(html.contains(r#""secs":120"#));
+    assert!(html.contains(r#""notes":3"#));
+
     // Piano keyboard present (52 key-groups in the DOM).
     assert_eq!(html.matches(r#"<div class="key-group">"#).count(), 52);
     assert!(html.contains(r#"id="key-60""#));

@@ -16,6 +16,24 @@ pub fn calendar_color(minutes: f64) -> &'static str {
     }
 }
 
+/// Key-filtered variant: buckets relative to the strongest day so sparse
+/// per-key minutes still fill the green ramp.
+pub fn calendar_color_scaled(minutes: f64, max: f64) -> &'static str {
+    if minutes <= 0.0 || max <= 0.0 {
+        return "#ebedf0";
+    }
+    let t = (minutes / max).clamp(0.0, 1.0);
+    if t < 0.25 {
+        "#a7f3d0"
+    } else if t < 0.5 {
+        "#34d399"
+    } else if t < 0.75 {
+        "#10b981"
+    } else {
+        "#047857"
+    }
+}
+
 /// Punchcard heatmap gradient (low -> high), matching the previous
 /// `inRange` palette.
 pub fn punchcard_color(t: f64) -> String {

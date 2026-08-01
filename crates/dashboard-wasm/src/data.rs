@@ -4,14 +4,17 @@
 //! keeps them in memory and derives every chart series from the range slice.
 
 use chrono::{Datelike, Duration, NaiveDate};
-use tracker_core::{note_name, DashboardData, DayRecordJson, MIDI_MIN};
+use tracker_core::{note_name, DashboardData, DayRecordJson, SessionRecordJson, MIDI_MIN};
 
-/// Practice seconds -> rounded minutes (matches the previous JS charts).
+/// Practice seconds -> minutes. Kept at full precision so key-filtered series
+/// (even rarely-played keys with only seconds of attributable practice) keep
+/// their real magnitude instead of collapsing to 0 when rounded; `fmt_time`
+/// handles the display.
 fn minutes(secs: f64) -> f64 {
-    (secs / 60.0).round()
+    secs / 60.0
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RangeStats {
     /// Practice minutes per hour of day (0..24).
     pub time_of_day: [f64; 24],
@@ -26,12 +29,33 @@ pub struct RangeStats {
     /// Per-week per-key hit counts, chronologically sorted. `[u64; 88]` is
     /// indexed by `midi - MIDI_MIN` (21..=108).
     pub key_weeks: Vec<(String, [u64; 88])>,
+    /// Total hits per key over the range.
+    pub hits: [u64; 88],
+    /// Average velocity per key over the range (0 where unplayed).
+    pub velocity: [f64; 88],
+}
+
+impl Default for RangeStats {
+    fn default() -> Self {
+        RangeStats {
+            time_of_day: [0.0; 24],
+            day_of_week: [0.0; 7],
+            punchcard: [[0.0; 24]; 7],
+            weekly: Vec::new(),
+            top_notes: Vec::new(),
+            key_weeks: Vec::new(),
+            hits: [0u64; 88],
+            velocity: [0.0; 88],
+        }
+    }
 }
 
 pub struct Dataset {
     records: Vec<DayRecordJson>,
+    sessions: Vec<SessionRecordJson>,
     range: (String, String),
     filtered: Vec<usize>,
+    key: Option<u8>,
 }
 
 impl Dataset {
@@ -39,8 +63,10 @@ impl Dataset {
         let data: DashboardData = serde_json::from_str(data_json).map_err(|e| e.to_string())?;
         Ok(Self {
             records: data.records,
+            sessions: data.sessions,
             range: ("1970-01-01".into(), "9999-12-31".into()),
             filtered: Vec::new(),
+            key: None,
         })
     }
 
@@ -64,9 +90,101 @@ impl Dataset {
         self.records.iter()
     }
 
-    /// Chart series for the currently selected range.
+    /// Sessions whose start date falls inside the current range.
+    pub fn sessions_in_range(&self) -> impl Iterator<Item = &SessionRecordJson> {
+        let (s, e) = (&self.range.0, &self.range.1);
+        self.sessions.iter().filter(move |x| &x.d >= s && &x.d <= e)
+    }
+
+    /// The currently selected inclusive range (ISO date strings).
+    pub fn range(&self) -> &(String, String) {
+        &self.range
+    }
+
+    /// Activate a key cross-filter. Every derived series is then re-scaled so
+    /// that only the practice attributable to this MIDI key is counted.
+    pub fn set_key_filter(&mut self, midi: u8) {
+        self.key = Some(midi);
+    }
+
+    /// Remove any active key cross-filter.
+    pub fn clear_key_filter(&mut self) {
+        self.key = None;
+    }
+
+    /// Fraction of `r`'s practice attributable to the filtered key, or `1.0`
+    /// when no filter is active. Uses the key's share of the day's hits as an
+    /// approximation (per-key seconds are not stored).
+    pub fn share(&self, r: &DayRecordJson) -> f64 {
+        match self.key {
+            None => 1.0,
+            Some(k) => {
+                let total: u64 = r.hits.iter().map(|&h| h as u64).sum();
+                if total == 0 {
+                    return 0.0;
+                }
+                let idx = (k as usize) - MIDI_MIN as usize;
+                r.hits.get(idx).copied().unwrap_or(0) as f64 / total as f64
+            }
+        }
+    }
+
+    /// Weekly practice minutes within the range (scaled by the key filter),
+    /// newest-first, capped at `limit` weeks, as (week-start ISO, minutes).
+    /// Feeds the hero sparkline.
+    pub fn weekly_points(&self, limit: usize) -> Vec<(String, f64)> {
+        let mut weeks: Vec<(String, f64)> = Vec::new();
+        for r in self.filtered() {
+            let date = parse_date(&r.d);
+            let dow = date.weekday().num_days_from_monday() as i64;
+            let key = (date - Duration::days(dow)).format("%Y-%m-%d").to_string();
+            let v = r.secs as f64 * self.share(r);
+            match weeks.last_mut() {
+                Some((k, acc)) if *k == key => *acc += v,
+                _ => weeks.push((key, v)),
+            }
+        }
+        weeks
+            .iter()
+            .rev()
+            .take(limit)
+            .map(|(k, v)| (k.clone(), minutes(*v)))
+            .collect()
+    }
+
+    /// Chart series for the currently selected range (key-filter aware).
     pub fn range_stats(&self) -> RangeStats {
-        aggregate(self.filtered())
+        aggregate(self.filtered(), self.key)
+    }
+
+    /// Per-day practice minutes, scaled by the key filter. Feeds the calendar
+    /// so its colors reflect only the filtered key's practice.
+    pub fn calendar_minutes(&self) -> Vec<(String, f64)> {
+        self.all()
+            .map(|r| (r.d.clone(), minutes(r.secs as f64 * self.share(r))))
+            .collect()
+    }
+
+    /// Session lengths (seconds) within the range, scaled by each day's key
+    /// share. Sessions on days with no practice attributable to the key are
+    /// dropped; survivors are clamped to at least 1 second so a rare key still
+    /// shows up in the session-length histogram. Feeds the histogram.
+    pub fn sessions_secs_for_key(&self) -> Vec<u32> {
+        self.sessions_in_range()
+            .filter_map(|s| {
+                let share = self
+                    .records
+                    .iter()
+                    .find(|r| r.d == s.d)
+                    .map(|r| self.share(r))
+                    .unwrap_or(0.0);
+                if share <= 0.0 {
+                    None
+                } else {
+                    Some(((s.secs as f64) * share).round().max(1.0) as u32)
+                }
+            })
+            .collect()
     }
 
     /// Monthly practice minutes over ALL records (the monthly chart is
@@ -82,38 +200,49 @@ impl Dataset {
         }
         months.into_iter().map(|(m, s)| (m, minutes(s))).collect()
     }
-
-    /// Per-day practice minutes over ALL records, sorted by date (calendar).
-    pub fn daily_minutes(&self) -> Vec<(String, f64)> {
-        self.all()
-            .map(|r| (r.d.clone(), minutes(r.secs as f64)))
-            .collect()
-    }
 }
 
-/// Aggregate all per-range series from daily records.
-pub fn aggregate<'a>(records: impl Iterator<Item = &'a DayRecordJson>) -> RangeStats {
+/// Aggregate all per-range series from daily records. When `key` is set, each
+/// day's practice is attributed to that key by its share of the day's hits.
+pub fn aggregate<'a>(
+    records: impl Iterator<Item = &'a DayRecordJson>,
+    key: Option<u8>,
+) -> RangeStats {
     let mut stats = RangeStats::default();
     let mut weeks: Vec<(String, f64)> = Vec::new();
     let mut key_weeks: Vec<(String, [u64; 88])> = Vec::new();
-    let mut hits = vec![0u64; 88];
+    let mut hits = [0u64; 88];
+    let mut vel_sums = [0u64; 88];
 
     for r in records {
+        let share = match key {
+            None => 1.0,
+            Some(k) => {
+                let total: u64 = r.hits.iter().map(|&h| h as u64).sum();
+                if total > 0 {
+                    let idx = (k as usize) - MIDI_MIN as usize;
+                    r.hits.get(idx).copied().unwrap_or(0) as f64 / total as f64
+                } else {
+                    0.0
+                }
+            }
+        };
+
         for (h, secs) in r.hr.iter().enumerate() {
-            stats.time_of_day[h] += *secs as f64;
+            stats.time_of_day[h] += *secs as f64 * share;
         }
         let date = parse_date(&r.d);
         let dow = date.weekday().num_days_from_monday() as usize;
-        stats.day_of_week[dow] += r.secs as f64;
+        stats.day_of_week[dow] += r.secs as f64 * share;
         for (h, secs) in r.hr.iter().enumerate() {
-            stats.punchcard[dow][h] += *secs as f64;
+            stats.punchcard[dow][h] += *secs as f64 * share;
         }
 
         let week_start = date - Duration::days(dow as i64);
         let key = week_start.format("%Y-%m-%d").to_string();
         match weeks.last_mut() {
-            Some((k, v)) if *k == key => *v += r.secs as f64,
-            _ => weeks.push((key.clone(), r.secs as f64)),
+            Some((k, v)) if *k == key => *v += r.secs as f64 * share,
+            _ => weeks.push((key.clone(), r.secs as f64 * share)),
         }
         match key_weeks.last_mut() {
             Some((k, arr)) if *k == key => {
@@ -133,7 +262,25 @@ pub fn aggregate<'a>(records: impl Iterator<Item = &'a DayRecordJson>) -> RangeS
         for (i, h) in r.hits.iter().enumerate() {
             hits[i] += *h as u64;
         }
+        for (i, v) in r.vel.iter().enumerate() {
+            vel_sums[i] += *v as u64;
+        }
     }
+
+    stats.hits = hits;
+    stats.velocity = hits
+        .iter()
+        .enumerate()
+        .map(|(i, &c)| {
+            if c > 0 {
+                vel_sums[i] as f64 / c as f64
+            } else {
+                0.0
+            }
+        })
+        .collect::<Vec<f64>>()
+        .try_into()
+        .unwrap_or([0.0; 88]);
 
     stats.time_of_day.iter_mut().for_each(|v| *v = minutes(*v));
     stats.day_of_week.iter_mut().for_each(|v| *v = minutes(*v));

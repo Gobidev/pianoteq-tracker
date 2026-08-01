@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Dark mode test: the preference persists across a reload and the page (and
-// its charts) render in the dark theme.
+// Dark mode test: dark is the default; the preference persists across a reload
+// and toggling to light works. The page (and its charts) render in the theme.
 import { resolveTarget, launchAndConnect } from './helpers.mjs';
 
 const port = Number(process.env.CDP_PORT || '9335');
@@ -14,15 +14,25 @@ const check = (name, cond, detail = '') => {
   }
 };
 
-check('initial theme is light', (await ev(`document.documentElement.dataset.theme`)) === 'light');
+check('default theme is dark', (await ev(`document.documentElement.dataset.theme`)) === 'dark');
 
-await ev(`localStorage.setItem('pianoteq-theme', 'dark'); location.reload()`);
+// Toggle to light, then reload: the light choice must persist.
+await ev(`document.getElementById('theme-toggle').click()`);
+await new Promise((r) => setTimeout(r, 300));
+check('toggle flips to light', (await ev(`document.documentElement.dataset.theme`)) === 'light');
+check('toggle label flips to Dark', (await ev(`document.getElementById('theme-toggle').innerText`)) === 'Dark');
+
+await ev(`location.reload()`);
 await new Promise((r) => setTimeout(r, 4000));
+check('light persists after reload', (await ev(`document.documentElement.dataset.theme`)) === 'light');
+check('body light bg', (await ev(`getComputedStyle(document.body).backgroundColor`)) === 'rgb(244, 245, 247)');
+check('card light bg', (await ev(`getComputedStyle(document.querySelector('.card')).backgroundColor`)) === 'rgb(255, 255, 255)');
 
-check('theme persists after reload', (await ev(`document.documentElement.dataset.theme`)) === 'dark');
-check('toggle label flips to Light', (await ev(`document.getElementById('theme-toggle').innerText`)) === 'Light');
-check('body dark bg', (await ev(`getComputedStyle(document.body).backgroundColor`)) === 'rgb(15, 23, 42)');
-check('card dark bg', (await ev(`getComputedStyle(document.querySelector('.card')).backgroundColor`)) === 'rgb(30, 41, 59)');
+// Back to dark (default) and confirm dark palette + chart rendering.
+await ev(`document.getElementById('theme-toggle').click()`);
+await new Promise((r) => setTimeout(r, 300));
+check('dark bg', (await ev(`getComputedStyle(document.body).backgroundColor`)) === 'rgb(11, 18, 32)');
+check('card dark bg', (await ev(`getComputedStyle(document.querySelector('.card')).backgroundColor`)) === 'rgb(21, 30, 49)');
 
 const coverage = Number(
   await ev(`(() => {
