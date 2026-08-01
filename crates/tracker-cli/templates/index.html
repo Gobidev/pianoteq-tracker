@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Piano Practice Dashboard</title>
+<script>
+    // Default to dark mode; honor an explicit user choice if one was saved.
+    document.documentElement.dataset.theme =
+        localStorage.getItem('pianoteq-theme') === 'light' ? 'light' : 'dark';
+</script>
+<style>
+    :root {
+        --bg: #f4f5f7;
+        --bg-alt: #eceef2;
+        --card: #ffffff;
+        --border: #e2e6ed;
+        --text: #1f2937;
+        --muted: #6b7280;
+        --primary: #3b82f6;
+        --success: #10b981;
+        --danger: #ef4444;
+        --violet: #8b5cf6;
+        --hover: rgba(15, 23, 42, 0.05);
+        --shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        --radius: 12px;
+        color-scheme: light;
+    }
+    html[data-theme="dark"] {
+        --bg: #0b1220;
+        --bg-alt: #0d1526;
+        --card: #151e31;
+        --border: #26334d;
+        --text: #e2e8f0;
+        --muted: #8b98ab;
+        --primary: #7c9cf7;
+        --success: #34d399;
+        --danger: #f87171;
+        --violet: #a78bfa;
+        --hover: rgba(255, 255, 255, 0.06);
+        --shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+        color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        font-size: 15px;
+        line-height: 1.45;
+    }
+    .app { max-width: 1360px; margin: 0 auto; padding: 0 20px 56px; }
+
+    button, input { font-family: inherit; font-size: 0.875rem; }
+    :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
+
+    /* ---------- Top bar ---------- */
+    .topbar {
+        position: sticky; top: 0; z-index: 50;
+        display: flex; align-items: center; justify-content: space-between; gap: 16px;
+        padding: 14px 0; margin-bottom: 8px;
+        background: var(--bg); border-bottom: 1px solid transparent;
+    }
+    .topbar-left { display: flex; align-items: center; gap: 24px; min-width: 0; }
+    .brand { font-size: 1.05rem; font-weight: 800; letter-spacing: -0.01em; white-space: nowrap; }
+    .brand-dot { color: var(--success); }
+    .topbar-right { display: flex; align-items: center; gap: 8px; }
+    .icon-btn {
+        border: 1px solid var(--border); background: var(--card); color: var(--text);
+        border-radius: 8px; padding: 6px 10px; cursor: pointer; line-height: 1;
+    }
+    .icon-btn:hover { background: var(--hover); }
+    .btn {
+        border: 1px solid var(--primary); color: var(--primary); background: transparent;
+        padding: 6px 12px; cursor: pointer; line-height: 1.25; font-weight: 600;
+    }
+    .btn-group { display: inline-flex; }
+    .btn-group .btn:first-child { border-radius: 8px 0 0 8px; }
+    .btn-group .btn:last-child { border-radius: 0 8px 8px 0; }
+    .btn + .btn { margin-left: -1px; }
+    .btn.active { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn.ghost { border-color: var(--border); color: var(--text); }
+    .btn.ghost:hover { background: var(--hover); }
+
+    /* ---------- Control bar ---------- */
+    .controlbar {
+        display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+        margin: 6px 0 20px; padding: 12px 14px;
+        background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+        box-shadow: var(--shadow);
+    }
+    .chips { display: inline-flex; gap: 6px; }
+    .chip {
+        border: 1px solid var(--border); background: var(--card); color: var(--muted);
+        border-radius: 999px; padding: 5px 12px; cursor: pointer; font-weight: 600;
+    }
+    .chip:hover { color: var(--text); border-color: var(--muted); }
+    .chip.active { color: #fff; background: var(--primary); border-color: var(--primary); }
+    .range-picker { display: inline-flex; align-items: center; gap: 6px; position: relative; }
+    input[type="date"] {
+        border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
+        background: var(--card); color: var(--text);
+    }
+    .popup {
+        position: absolute; top: calc(100% + 8px); left: 0; z-index: 100;
+        background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+        box-shadow: var(--shadow); padding: 10px; min-width: 268px;
+    }
+    .popup-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 6px; }
+    .popup-header #popup-month-label { font-weight: 700; font-size: 0.9rem; }
+    .popup-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+    .popup-day {
+        border: 0; background: transparent; color: var(--text);
+        border-radius: 6px; padding: 5px 0; font-size: 0.85rem; cursor: pointer;
+    }
+    .popup-day:hover { background: var(--hover); }
+    .popup-day.popup-head { color: var(--muted); font-size: 0.7rem; cursor: default; }
+    .popup-day.popup-today { outline: 1px solid var(--primary); }
+    .popup-day.popup-start { background: var(--primary); color: #fff; }
+    .popup-day.popup-in { background: rgba(124, 156, 247, 0.28); }
+    .popup-footer { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; }
+    #popup-selection { color: var(--muted); font-size: 0.8rem; }
+    .range-sep { color: var(--muted); }
+    .filter-bar { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+    .chip-btn {
+        border: 0; background: transparent; color: var(--muted); cursor: pointer;
+        font-weight: 600; padding: 4px 6px;
+    }
+    .chip-btn:hover { color: var(--danger); }
+    .hidden { display: none !important; }
+
+    /* ---------- Hero ---------- */
+    .hero {
+        display: grid; grid-template-columns: auto 1fr; gap: 20px;
+        padding: 22px; margin-bottom: 20px; align-items: center;
+    }
+    .hero-label { color: var(--muted); font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 700; }
+    .hero-value { font-size: 2.6rem; font-weight: 800; letter-spacing: -0.02em; line-height: 1.1; }
+    .hero-delta { margin-top: 6px; font-weight: 700; font-size: 0.95rem; }
+    .hero-delta.up { color: var(--success); }
+    .hero-delta.down { color: var(--danger); }
+    .hero-delta.flat { color: var(--muted); }
+    .hero-sub { color: var(--muted); margin-top: 4px; font-size: 0.9rem; }
+    .hero-chart { height: 96px; min-width: 220px; }
+    #heroSpark { width: 100%; height: 100%; display: block; }
+
+    /* ---------- Metrics ---------- */
+    .metrics {
+        display: grid; grid-column: 1 / -1; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+        gap: 10px; border-top: 1px solid var(--border); padding-top: 16px; margin-top: 4px;
+    }
+    .metric { text-align: left; }
+    .metric-value { font-size: 1.15rem; font-weight: 700; }
+    .metric-value.green { color: var(--success); }
+    .metric-label {
+        font-size: 0.7rem; color: var(--muted); text-transform: uppercase;
+        letter-spacing: 0.05em; font-weight: 600; margin-top: 2px;
+    }
+
+    /* ---------- Cards & sections ---------- */
+    .section { scroll-margin-top: 96px; }
+    .card {
+        background: var(--card); border: 1px solid var(--border); border-radius: var(--radius);
+        box-shadow: var(--shadow); padding: 20px; margin-bottom: 20px;
+    }
+    .card-head {
+        display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+        gap: 8px; margin-bottom: 14px;
+    }
+    .card-head h5 { margin: 0; font-size: 0.95rem; font-weight: 700; }
+    .card-sub { color: var(--muted); font-size: 0.8rem; font-weight: 400; }
+
+    .grid { display: grid; grid-template-columns: 1fr; gap: 20px; }
+    @media (min-width: 992px) { .grid-2 { grid-template-columns: 1fr 1fr; } }
+
+    .chart { width: 100%; height: 320px; display: block; }
+    .chart-sm { height: 280px; }
+    .chart-tall { height: 420px; }
+    .chart-scroll { width: 100%; height: 190px; display: block; min-width: 850px; }
+    .scrollable-x { overflow-x: auto; position: relative; }
+    #calendarChart { cursor: pointer; }
+    .cal-overlay { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 2; }
+
+    /* ---------- Piano ---------- */
+    .piano-wrap { width: 100%; overflow-x: auto; padding: 10px 0 2px; }
+    .piano {
+        position: relative; height: 130px; width: 100%; min-width: 850px; white-space: nowrap;
+        font-size: 0; box-shadow: 0 4px 10px rgba(0, 0, 0, 0.15); border-radius: 4px;
+        border: 2px solid #16191f; background: #16191f; padding: 2px 0;
+    }
+    .key-group { display: inline-block; width: calc(100% / 52); height: 100%; position: relative; }
+    .white-key {
+        width: 100%; height: 100%; box-sizing: border-box; border: 1px solid #b9c0ca;
+        border-bottom: 2px solid #b9c0ca; background: #fff; border-radius: 0 0 4px 4px;
+        transition: background-color 0.5s ease, filter 0.2s; cursor: pointer; position: relative;
+    }
+    .white-key:hover { filter: brightness(0.85); }
+    .white-key[data-filtered="1"], .black-key[data-filtered="1"] {
+        box-shadow: inset 0 0 0 2px var(--primary);
+    }
+    .key-bar {
+        position: absolute; bottom: 3px; left: 50%; transform: translateX(-50%);
+        height: 4px; width: 0; max-width: 86%; border-radius: 2px;
+        background: var(--success); opacity: 0.85; transition: width 0.4s ease;
+        pointer-events: none;
+    }
+    .black-key {
+        position: absolute; width: 65%; height: 60%; background: #000; right: -32.5%; top: 0;
+        z-index: 10; box-sizing: border-box; border: 1px solid #111; border-radius: 0 0 3px 3px;
+        box-shadow: 2px 2px 3px rgba(0, 0, 0, 0.3); transition: background-color 0.5s ease, filter 0.2s;
+        cursor: pointer;
+    }
+    .black-key:hover { filter: brightness(2.5) contrast(1.2); }
+    .piano-labels { position: relative; height: 18px; margin-top: 4px; }
+    .octave-label {
+        position: absolute; transform: translateX(-50%); color: var(--muted);
+        font-size: 0.68rem; font-weight: 600;
+    }
+
+    .footer { color: var(--muted); font-size: 0.8rem; text-align: center; margin-top: 24px; }
+
+    #tooltip {
+        position: fixed; display: none; z-index: 9999; pointer-events: none;
+        background: var(--card); color: var(--text); border: 1px solid var(--border);
+        border-radius: 10px; box-shadow: var(--shadow); padding: 8px 12px;
+        font-size: 0.85rem; line-height: 1.5; white-space: nowrap;
+    }
+    #tooltip .tip-title { font-weight: 700; }
+    #tooltip .tip-row { display: flex; gap: 6px; align-items: center; }
+    #tooltip .tip-swatch { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+    .notice {
+        margin: 0 auto; max-width: var(--maxw); padding: 14px 20px; border-radius: 12px;
+        background: var(--card); border: 1px solid var(--border); color: var(--muted);
+        font-size: 0.95rem; text-align: center;
+    }
+</style>
+</head>
+<body>
+<div id="tooltip"></div>
+<div class="app">
+
+    <header class="topbar">
+        <div class="topbar-left">
+            <span class="brand">Piano Practice<span class="brand-dot"> ●</span></span>
+        </div>
+        <div class="topbar-right">
+            <button id="theme-toggle" class="btn ghost" onclick="toggleTheme()">Dark</button>
+        </div>
+    </header>
+
+    <div class="controlbar">
+        <div class="btn-group" id="timeframe-group">
+            <button id="btn-today" class="btn" onclick="setQuickStats('today')">Today</button>
+            <button id="btn-week" class="btn" onclick="setQuickStats('week')">This Week</button>
+            <button id="btn-month" class="btn" onclick="setQuickStats('month')">This Month</button>
+            <button id="btn-all" class="btn active" onclick="setQuickStats('all')">All Time</button>
+        </div>
+        <div class="chips" id="preset-chips">
+            <button class="chip" data-days="7" onclick="setPreset(7)">7d</button>
+            <button class="chip" data-days="30" onclick="setPreset(30)">30d</button>
+            <button class="chip" data-days="365" onclick="setPreset(365)">1y</button>
+        </div>
+        <div class="range-picker" id="range-picker">
+            <input type="date" id="custom-start" class="hidden">
+            <input type="date" id="custom-end" class="hidden">
+            <button id="range-picker-btn" class="btn" onclick="toggleRangePicker()">All Time</button>
+            <div id="range-popup" class="popup hidden">
+                <div class="popup-header">
+                    <button type="button" class="icon-btn" onclick="pickerMonthNav(-1)" title="Previous month">&#8592;</button>
+                    <span id="popup-month-label"></span>
+                    <button type="button" class="icon-btn" onclick="pickerMonthNav(1)" title="Next month">&#8594;</button>
+                </div>
+                <div class="popup-grid" id="popup-grid"></div>
+                <div class="popup-footer">
+                    <span id="popup-selection"></span>
+                    <button type="button" class="btn ghost" onclick="setQuickStats('today')">Today</button>
+                </div>
+            </div>
+            <button id="shift-prev" class="icon-btn" onclick="shiftRange(-1)" title="Previous period">&#8592;</button>
+            <button id="shift-next" class="icon-btn" onclick="shiftRange(1)" title="Next period">&#8594;</button>
+        </div>
+        <div class="filter-bar">
+            <span id="filter-chip" class="chip active hidden"></span>
+            <button id="clear-filter" class="chip-btn hidden" onclick="clearFilter()">&#10005; clear</button>
+        </div>
+    </div>
+
+    <div id="empty-notice" class="notice hidden" role="status">No practice in this range.</div>
+
+    <section id="overview" class="section">
+        <div class="hero card">
+            <div class="hero-main">
+                <div class="hero-label" id="hero-range-label">All Time</div>
+                <div class="hero-value" id="hero-time">&mdash;</div>
+                <div class="hero-sub" id="hero-sub">&mdash;</div>
+                <div class="hero-delta flat" id="hero-delta"></div>
+            </div>
+            <div class="hero-chart"><canvas id="heroSpark"></canvas></div>
+            <div class="metrics">
+                <div class="metric">
+                    <div class="metric-value green" id="val-pure-time">&mdash;</div>
+                    <div class="metric-label">Practice Time</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="val-sessions">&mdash;</div>
+                    <div class="metric-label">Sessions</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="val-active-days">&mdash;</div>
+                    <div class="metric-label">Active Days</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="val-max-block">&mdash;</div>
+                    <div class="metric-label">Longest Session</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="val-total-notes">&mdash;</div>
+                    <div class="metric-label">Total Notes</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="val-avg-session">&mdash;</div>
+                    <div class="metric-label">Avg Session</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="val-streak">&mdash;</div>
+                    <div class="metric-label">Streak (now / best)</div>
+                </div>
+                <div class="metric">
+                    <div class="metric-value" id="val-keys-per-min">&mdash;</div>
+                    <div class="metric-label">Keys/min</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="card">
+            <div class="card-head">
+                <h5>Practice time per day</h5>
+                <span class="card-sub">1-year view &middot; click to focus &middot; drag to select</span>
+            </div>
+            <div class="scrollable-x">
+                <canvas id="calendarChart" class="chart-scroll"></canvas>
+            </div>
+        </div>
+    </section>
+
+    <section id="keys" class="section">
+        <div class="card">
+            <div class="card-head">
+                <h5>88-key usage heatmap</h5>
+                <div class="btn-group">
+                    <button id="piano-mode-hits" class="btn active" onclick="setPianoMode('hits')">Hits</button>
+                    <button id="piano-mode-velocity" class="btn" onclick="setPianoMode('velocity')">Velocity</button>
+                </div>
+            </div>
+            {{ piano_html|safe }}
+        </div>
+        <div class="card">
+            <div class="card-head">
+                <h5>Key usage over time</h5>
+                <span class="card-sub">hits per week for all 88 keys</span>
+            </div>
+            <canvas id="keyTrendChart" class="chart chart-tall"></canvas>
+        </div>
+    </section>
+
+    <section id="habits" class="section">
+        <div class="grid grid-2">
+            <div class="card">
+                <div class="card-head"><h5>Time of day</h5></div>
+                <canvas id="timeOfDayChart" class="chart"></canvas>
+            </div>
+            <div class="card">
+                <div class="card-head"><h5>Day of week</h5></div>
+                <canvas id="dayOfWeekChart" class="chart chart-sm"></canvas>
+            </div>
+        </div>
+        <div class="card">
+            <div class="card-head">
+                <h5>Punchcard heatmap</h5>
+                <span class="card-sub">time of day &times; day of week</span>
+            </div>
+            <canvas id="punchcardChart" class="chart"></canvas>
+        </div>
+    </section>
+
+    <section id="trends" class="section">
+        <div class="grid grid-2">
+            <div class="card">
+                <div class="card-head">
+                    <h5>Weekly trend</h5>
+                    <span class="card-sub">with 7-day rolling average</span>
+                </div>
+                <canvas id="weeklyChart" class="chart"></canvas>
+            </div>
+            <div class="card">
+                <div class="card-head"><h5>Monthly practice</h5></div>
+                <canvas id="monthlyChart" class="chart"></canvas>
+            </div>
+        </div>
+        <div class="grid grid-2">
+            <div class="card">
+                <div class="card-head"><h5>Top 10 notes</h5></div>
+                <canvas id="topNotesChart" class="chart chart-sm"></canvas>
+            </div>
+            <div class="card">
+                <div class="card-head"><h5>Session length</h5></div>
+                <canvas id="histogramChart" class="chart chart-sm"></canvas>
+            </div>
+        </div>
+        <div class="grid grid-2">
+            <div class="card">
+                <div class="card-head"><h5>Cumulative practice</h5></div>
+                <canvas id="cumulativeChart" class="chart"></canvas>
+            </div>
+        </div>
+    </section>
+
+    <div class="footer">Generated {{ generated_at }} &middot; rendered by Rust (WebAssembly)</div>
+</div>
+
+<script>
+    const DATA = {{ data_json|safe }};
+    window.DATA = DATA;
+
+    function fmtDuration(seconds) {
+        if (seconds <= 0) return '0m';
+        if (seconds < 60) return Math.round(seconds) + 's';
+        const m = Math.round(seconds / 60);
+        if (m >= 60) {
+            const h = Math.floor(m / 60);
+            const r = Math.round(m % 60);
+            return h + 'h' + (r > 0 ? ' ' + r + 'm' : '');
+        }
+        return m + 'm';
+    }
+
+    // Timeframe -> [startISO, endISO] boundaries for the *browser's* today.
+    function rangeForTimeframe(tf) {
+        const now = new Date();
+        const startOfDay = (d) => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+        let start, end = new Date(now);
+        if (tf === 'today') {
+            start = startOfDay(now);
+        } else if (tf === 'week') {
+            const day = now.getDay(); // 0=Sun
+            const diff = now.getDate() - day + (day === 0 ? -6 : 1);
+            start = new Date(now.getFullYear(), now.getMonth(), diff);
+        } else if (tf === 'month') {
+            start = new Date(now.getFullYear(), now.getMonth(), 1);
+        } else {
+            return ['1970-01-01', '9999-12-31'];
+        }
+        const iso = (d) => d.toISOString().split('T')[0];
+        return [iso(start), iso(end)];
+    }
+
+    function isoLocal(d) {
+        const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0');
+        return y + '-' + m + '-' + day;
+    }
+
+    function setQuickStats(tf) {
+        document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.remove('active'));
+        document.getElementById('btn-' + tf).classList.add('active');
+        document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
+        document.getElementById('custom-start').value = '';
+        document.getElementById('custom-end').value = '';
+        refresh();
+    }
+
+    // "Last N days" preset ending today.
+    function setPreset(days) {
+        const end = new Date();
+        const start = new Date(end); start.setDate(start.getDate() - (days - 1));
+        document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.toggle('active', Number(c.dataset.days) === days));
+        document.getElementById('custom-start').value = isoLocal(start);
+        document.getElementById('custom-end').value = isoLocal(end);
+        refresh();
+    }
+
+    function applyRangeInputs() {
+        const s = document.getElementById('custom-start').value;
+        const e = document.getElementById('custom-end').value;
+        if (!s || !e) return;
+        if (s > e) {
+            document.getElementById('custom-start').value = e;
+            document.getElementById('custom-end').value = s;
+        }
+        document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
+        refresh();
+    }
+
+    // Shift the active custom range (or today) by its own span.
+    function shiftRange(dir) {
+        const s = document.getElementById('custom-start').value;
+        const e = document.getElementById('custom-end').value;
+        const spanMs = (new Date(e + 'T00:00:00Z').getTime() - new Date(s + 'T00:00:00Z').getTime()) || 0;
+        if (s && e) {
+            const step = spanMs || 86400000;
+            const ns = new Date(new Date(s + 'T00:00:00Z').getTime() + dir * step);
+            const ne = new Date(new Date(e + 'T00:00:00Z').getTime() + dir * step);
+            document.getElementById('custom-start').value = ns.toISOString().split('T')[0];
+            document.getElementById('custom-end').value = ne.toISOString().split('T')[0];
+            applyRangeInputs();
+            return;
+        }
+        setQuickStats('today');
+    }
+
+    function setPianoMode(mode) {
+        document.getElementById('piano-mode-hits').classList.toggle('active', mode === 'hits');
+        document.getElementById('piano-mode-velocity').classList.toggle('active', mode === 'velocity');
+        if (window.pianoteq.ready) window.pianoteq.set_piano_mode(mode);
+    }
+
+    let currentRange = null;
+    function refresh(range) {
+        const s = document.getElementById('custom-start').value;
+        const e = document.getElementById('custom-end').value;
+        const tfBtn = document.querySelector('#timeframe-group .btn.active');
+        let r;
+        if (range) r = range;
+        else if (s && e) r = [s, e];
+        else r = rangeForTimeframe(tfBtn ? tfBtn.id.replace('btn-', '') : 'all');
+        currentRange = r;
+        if (window.pianoteq.ready) {
+            window.pianoteq.set_range(r[0], r[1]);
+            updateMetrics(JSON.parse(window.pianoteq.metrics()));
+            updateHero(JSON.parse(window.pianoteq.hero()));
+        } else {
+            updateMetrics({});
+            updateHero({});
+        }
+        updateRangeLabel(r);
+        updateEmptyState();
+    }
+
+    function updateEmptyState() {
+        const m = JSON.parse(window.pianoteq.ready ? window.pianoteq.metrics() : '{}');
+        document.getElementById('empty-notice').classList.toggle('hidden', (m.practice_time || 0) > 0);
+    }
+
+    function updateRangeLabel(r) {
+        const s = document.getElementById('custom-start').value;
+        const e = document.getElementById('custom-end').value;
+        let label;
+        if (document.getElementById('btn-all').classList.contains('active')) label = 'All Time';
+        else if (document.getElementById('btn-today').classList.contains('active')) label = 'Today';
+        else if (document.getElementById('btn-week').classList.contains('active')) label = 'This Week';
+        else if (document.getElementById('btn-month').classList.contains('active')) label = 'This Month';
+        else label = s && e ? s + ' → ' + e : 'Custom';
+        document.getElementById('hero-range-label').innerText = label;
+        document.getElementById('hero-sub').innerText =
+            document.getElementById('btn-all').classList.contains('active') ? 'Full archive' : r[0] + ' → ' + r[1];
+        updateRangePickerBtn();
+    }
+
+    function updateRangePickerBtn() {
+        const btn = document.getElementById('range-picker-btn');
+        const s = document.getElementById('custom-start').value;
+        const e = document.getElementById('custom-end').value;
+        let text = 'All Time';
+        if (document.getElementById('btn-today').classList.contains('active')) text = 'Today';
+        else if (document.getElementById('btn-week').classList.contains('active')) text = 'This Week';
+        else if (document.getElementById('btn-month').classList.contains('active')) text = 'This Month';
+        else if (s && e) text = fmtDate(s) + ' → ' + fmtDate(e);
+        btn.innerText = text;
+    }
+
+    function fmtDate(iso) {
+        const d = new Date(iso + 'T00:00:00Z');
+        return d.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    }
+
+    function updateMetrics(m) {
+        m = m || {};
+        document.getElementById('val-pure-time').innerText = fmtDuration(m.practice_time || 0);
+        document.getElementById('val-sessions').innerText = m.sessions || 0;
+        document.getElementById('val-active-days').innerText = m.active_days || 0;
+        document.getElementById('val-max-block').innerText = fmtDuration(m.max_session || 0);
+        document.getElementById('val-total-notes').innerText = (m.total_notes || 0).toLocaleString();
+        document.getElementById('val-avg-session').innerText = m.sessions ? fmtDuration(m.avg_session) : '0m';
+        document.getElementById('val-keys-per-min').innerText = m.keys_per_min ? m.keys_per_min.toFixed(1) : '0';
+        document.getElementById('val-streak').innerText = (m.streak_now || 0) + 'd / ' + (m.streak_best || 0) + 'd';
+    }
+
+    // Hero: big number + delta vs the previous period of equal length + sparkline.
+    function updateHero(h) {
+        h = h || {};
+        document.getElementById('hero-time').innerText = fmtDuration(h.practice_time || 0);
+        const delta = document.getElementById('hero-delta');
+        delta.classList.remove('up', 'down', 'flat');
+        if (h.prev_time != null) {
+            const diff = (h.practice_time || 0) - h.prev_time;
+            const pct = h.prev_time > 0 ? Math.round((diff / h.prev_time) * 100) : (diff > 0 ? 100 : 0);
+            delta.classList.add(diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat');
+            delta.innerText = (diff > 0 ? '+' : '') + fmtDuration(diff) + ' vs previous' + (pct ? ' (' + pct + '%)' : '');
+        } else {
+            delta.innerText = '';
+        }
+        drawSpark(h.weekly || []);
+    }
+
+    let heroWeekly = [];
+    function drawSpark(weekly) {
+        heroWeekly = weekly || [];
+        const canvas = document.getElementById('heroSpark');
+        const dpr = window.devicePixelRatio || 1;
+        const w = canvas.clientWidth, h = canvas.clientHeight;
+        canvas.width = w * dpr; canvas.height = h * dpr;
+        const ctx = canvas.getContext('2d');
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, w, h);
+        if (!heroWeekly.length) return;
+        const vals = heroWeekly.map((p) => p[1]);
+        const max = Math.max.apply(null, vals);
+        const n = heroWeekly.length;
+        const pad = 2, bw = Math.max(2, Math.floor(w / n) - 2);
+        ctx.fillStyle = 'rgba(124, 156, 247, 0.55)';
+        heroWeekly.forEach((p, i) => {
+            const v = p[1];
+            const bh = max > 0 ? (v / max) * (h - pad * 2) : 1;
+            ctx.fillRect(i * (bw + 2), h - pad - bh, bw, bh);
+        });
+    }
+
+    // Hover a sparkline bar to see that week's total (listeners are registered
+    // in the module bootstrap after wasm `init`, see below).
+
+    // ----- Cross-filter (key filter) -----
+    function setKeyFilter(midi) {
+        if (window.pianoteq.ready) {
+            window.pianoteq.set_key_filter(midi);
+            const name = window.pianoteq.current_key();
+            updateFilterBar(name);
+        }
+    }
+    function clearFilter() {
+        if (window.pianoteq.ready) window.pianoteq.clear_filter();
+        updateFilterBar('');
+    }
+    function updateFilterBar(name) {
+        const chip = document.getElementById('filter-chip');
+        const btn = document.getElementById('clear-filter');
+        const show = !!name;
+        chip.classList.toggle('hidden', !show);
+        btn.classList.toggle('hidden', !show);
+        if (show) chip.innerText = 'Filtered by ' + name;
+    }
+
+    // ----- Range picker popup calendar -----
+    let pickerStart = null;
+    let pickerMonth = null; // first-of-month Date being displayed
+    function toggleRangePicker() {
+        const popup = document.getElementById('range-popup');
+        popup.classList.toggle('hidden');
+        if (!popup.classList.contains('hidden')) openPicker();
+        else pickerStart = null;
+    }
+    function openPicker() {
+        const s = document.getElementById('custom-start').value;
+        const ref = s ? new Date(s + 'T00:00:00Z') : new Date();
+        pickerMonth = new Date(ref.getFullYear(), ref.getMonth(), 1);
+        pickerStart = null;
+        renderPicker();
+    }
+    function pickerMonthNav(dir) {
+        pickerMonth.setMonth(pickerMonth.getMonth() + dir);
+        renderPicker();
+    }
+    function renderPicker() {
+        document.getElementById('popup-month-label').innerText =
+            pickerMonth.toLocaleDateString('en', { month: 'long', year: 'numeric' });
+        const grid = document.getElementById('popup-grid');
+        grid.innerHTML = '';
+        for (const d of ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su']) {
+            const h = document.createElement('div');
+            h.className = 'popup-day popup-head';
+            h.textContent = d;
+            grid.appendChild(h);
+        }
+        const startDow = (pickerMonth.getDay() + 6) % 7;
+        for (let i = 0; i < startDow; i++) grid.appendChild(document.createElement('div'));
+        const daysInMonth = new Date(pickerMonth.getFullYear(), pickerMonth.getMonth() + 1, 0).getDate();
+        const today = isoLocal(new Date());
+        const s = document.getElementById('custom-start').value;
+        const e = document.getElementById('custom-end').value;
+        for (let d = 1; d <= daysInMonth; d++) {
+            const iso = pickerMonth.getFullYear() + '-' +
+                String(pickerMonth.getMonth() + 1).padStart(2, '0') + '-' + String(d).padStart(2, '0');
+            const cell = document.createElement('button');
+            cell.type = 'button';
+            cell.className = 'popup-day';
+            cell.textContent = d;
+            if (iso === today) cell.classList.add('popup-today');
+            if (pickerStart === iso) cell.classList.add('popup-start');
+            if (s && e && iso >= s && iso <= e) cell.classList.add('popup-in');
+            cell.onclick = () => pickDay(iso);
+            grid.appendChild(cell);
+        }
+        updatePickerSelection();
+    }
+    function updatePickerSelection() {
+        const el = document.getElementById('popup-selection');
+        const s = document.getElementById('custom-start').value;
+        const e = document.getElementById('custom-end').value;
+        if (pickerStart) el.innerText = pickerStart + ' — select end date…';
+        else if (s && e) el.innerText = fmtDate(s) + ' → ' + fmtDate(e);
+        else el.innerText = '';
+    }
+    function pickDay(iso) {
+        if (!pickerStart) {
+            pickerStart = iso;
+            renderPicker();
+            return;
+        }
+        const a = pickerStart, b = iso;
+        pickerStart = null;
+        document.getElementById('custom-start').value = a < b ? a : b;
+        document.getElementById('custom-end').value = a < b ? b : a;
+        document.querySelectorAll('#timeframe-group .btn').forEach(x => x.classList.remove('active'));
+        document.querySelectorAll('#preset-chips .chip').forEach(x => x.classList.remove('active'));
+        document.getElementById('range-popup').classList.add('hidden');
+        refresh();
+    }
+    document.addEventListener('mousedown', function (e) {
+        const picker = document.getElementById('range-picker');
+        if (!picker.contains(e.target)) {
+            const popup = document.getElementById('range-popup');
+            if (!popup.classList.contains('hidden')) {
+                popup.classList.add('hidden');
+                pickerStart = null;
+            }
+        }
+    });
+
+    // ----- Piano key tooltips + click-to-filter -----
+    document.querySelectorAll('.white-key, .black-key').forEach(key => {
+        key.addEventListener('mouseenter', function () {
+            const tip = document.getElementById('tooltip');
+            tip.innerHTML = '<div class="tip-title">' + this.getAttribute('data-note') + '</div>' +
+                '<div class="tip-row"><span class="tip-swatch" style="background:var(--primary)"></span>' +
+                this.getAttribute('data-hits') + ' hits (' + this.getAttribute('data-pct') + ' of total)</div>' +
+                '<div class="tip-row">avg velocity ' + this.getAttribute('data-vel') + '</div>' +
+                '<div class="tip-row" style="color:var(--muted)">click to filter</div>';
+            tip.style.display = 'block';
+        });
+        key.addEventListener('mousemove', function (e) {
+            const tip = document.getElementById('tooltip');
+            const r = tip.getBoundingClientRect();
+            const gap = 10, margin = 4;
+            let left = e.clientX + 14;
+            if (left + r.width > window.innerWidth - margin) left = e.clientX - r.width - 14;
+            let top = e.clientY - r.height - gap;
+            if (top < margin) top = e.clientY + 14;
+            tip.style.left = left + 'px';
+            tip.style.top = top + 'px';
+        });
+        key.addEventListener('mouseleave', function () {
+            document.getElementById('tooltip').style.display = 'none';
+        });
+        key.addEventListener('click', function () {
+            const midi = Number(this.id.replace('key-', ''));
+            if (this.classList.contains('black-key')) {
+                setKeyFilter(midi);
+            } else {
+                // White keys: filter only if a real note (id is the midi number).
+                setKeyFilter(midi);
+            }
+        });
+    });
+
+    // Click a calendar day -> jump the range to that day.
+    document.getElementById('calendarChart').addEventListener('click', function (e) {
+        if (!window.pianoteq.ready || suppressClick) return;
+        const rect = this.getBoundingClientRect();
+        const date = window.pianoteq.calendar_date_at(e.clientX - rect.left, e.clientY - rect.top);
+        if (date) {
+            document.getElementById('custom-start').value = date;
+            document.getElementById('custom-end').value = date;
+            document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.remove('active'));
+            document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
+            refresh();
+        }
+    });
+
+    // Hover/drag affordance on the GitHub-style grid: an overlay canvas sits on
+    // top of the calendar (pointer-events: none) and highlights the hovered
+    // square, or the region being brushed while dragging.
+    const calOverlayHost = document.getElementById('calendarChart').parentElement;
+    const calOverlay = document.createElement('canvas');
+    calOverlay.className = 'cal-overlay';
+    calOverlayHost.appendChild(calOverlay);
+    function syncCalOverlay() {
+        const cal = document.getElementById('calendarChart');
+        const dpr = window.devicePixelRatio || 1;
+        calOverlay.width = Math.round(cal.clientWidth * dpr);
+        calOverlay.height = Math.round(cal.clientHeight * dpr);
+        calOverlay.style.width = cal.clientWidth + 'px';
+        calOverlay.style.height = cal.clientHeight + 'px';
+    }
+    syncCalOverlay();
+    window.addEventListener('resize', syncCalOverlay);
+    function calOverlayCtx() {
+        const ctx = calOverlay.getContext('2d');
+        const dpr = window.devicePixelRatio || 1;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, calOverlay.width, calOverlay.height);
+        return ctx;
+    }
+    function calCell(px, py) {
+        if (!window.pianoteq.ready) return null;
+        const s = window.pianoteq.calendar_cell_rect(px, py);
+        return s ? JSON.parse(s) : null;
+    }
+    function drawCalHover(cell) {
+        const ctx = calOverlayCtx();
+        if (!cell) return;
+        ctx.fillStyle = 'rgba(124, 156, 247, 0.42)';
+        ctx.fillRect(cell.x + 1, cell.y + 1, cell.w - 2, cell.h - 2);
+    }
+    function drawCalRegion(a, b) {
+        const ctx = calOverlayCtx();
+        const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+        const w = Math.max(a.x + a.w, b.x + b.w) - x;
+        const h = Math.max(a.y + a.h, b.y + b.h) - y;
+        ctx.fillStyle = 'rgba(124, 156, 247, 0.45)';
+        ctx.fillRect(x, y, w, h);
+        ctx.strokeStyle = 'rgba(124, 156, 247, 0.9)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(x + 0.75, y + 0.75, w - 1.5, h - 1.5);
+    }
+    const calChart = document.getElementById('calendarChart');
+    calChart.addEventListener('mousemove', function (e) {
+        if (calDragCell) return;
+        const rect = this.getBoundingClientRect();
+        drawCalHover(calCell(e.clientX - rect.left, e.clientY - rect.top));
+    });
+    calChart.addEventListener('mouseleave', function () {
+        calOverlayCtx();
+    });
+
+    // Brush-to-select a range on the calendar: pointerdown captures the start
+    // cell, pointerup the end cell; dragging across cells sets the custom range
+    // and paints a region highlight on the overlay.
+    let brushStart = null;
+    let calDragCell = null;
+    let suppressClick = false;
+    const brushCanvas = document.getElementById('calendarChart');
+    brushCanvas.addEventListener('pointerdown', function (e) {
+        if (!window.pianoteq.ready) return;
+        const rect = this.getBoundingClientRect();
+        brushStart = window.pianoteq.calendar_date_at(e.clientX - rect.left, e.clientY - rect.top);
+        calDragCell = calCell(e.clientX - rect.left, e.clientY - rect.top);
+    });
+    document.addEventListener('pointermove', function (e) {
+        if (!calDragCell) return;
+        const rect = brushCanvas.getBoundingClientRect();
+        const c = calCell(e.clientX - rect.left, e.clientY - rect.top);
+        if (c) drawCalRegion(calDragCell, c);
+    });
+    window.addEventListener('pointerup', function (e) {
+        calDragCell = null;
+        calOverlayCtx();
+        if (!brushStart) return;
+        const rect = brushCanvas.getBoundingClientRect();
+        const brushEnd = window.pianoteq.calendar_date_at(e.clientX - rect.left, e.clientY - rect.top);
+        const start = brushStart;
+        brushStart = null;
+        if (!start || !brushEnd || start === brushEnd) return;
+        suppressClick = true;
+        setTimeout(() => (suppressClick = false), 50);
+        const [s, en] = start < brushEnd ? [start, brushEnd] : [brushEnd, start];
+        document.getElementById('custom-start').value = s;
+        document.getElementById('custom-end').value = en;
+        document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
+        refresh();
+    });
+
+    // Brush on the weekly trend: select a Monday-to-Sunday week range.
+    let weeklyBrushStart = null;
+    const weeklyCanvas = document.getElementById('weeklyChart');
+    weeklyCanvas.addEventListener('pointerdown', function (e) {
+        if (!window.pianoteq.ready) return;
+        const rect = this.getBoundingClientRect();
+        weeklyBrushStart = window.pianoteq.weekly_date_at(e.clientX - rect.left, e.clientY - rect.top);
+    });
+    window.addEventListener('pointerup', function (e) {
+        if (!weeklyBrushStart) return;
+        const rect = weeklyCanvas.getBoundingClientRect();
+        const brushEnd = window.pianoteq.weekly_date_at(e.clientX - rect.left, e.clientY - rect.top);
+        const start = weeklyBrushStart;
+        weeklyBrushStart = null;
+        if (!start || !brushEnd || start === brushEnd) return;
+        const [s, en] = start < brushEnd ? [start, brushEnd] : [brushEnd, start];
+        const toDay = (iso) => new Date(iso + 'T00:00:00Z');
+        const dayEnd = toDay(en);
+        dayEnd.setUTCDate(dayEnd.getUTCDate() + 6);
+        document.getElementById('custom-start').value = s;
+        document.getElementById('custom-end').value = dayEnd.toISOString().split('T')[0];
+        document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.remove('active'));
+        document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
+        refresh();
+    });
+
+    // Dark mode.
+    function applyTheme(dark) {
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        try { localStorage.setItem('pianoteq-theme', dark ? 'dark' : 'light'); } catch (e) {}
+        const btn = document.getElementById('theme-toggle');
+        if (btn) btn.textContent = dark ? 'Light' : 'Dark';
+        if (window.pianoteq.ready) window.pianoteq.set_theme(dark);
+    }
+    function toggleTheme() {
+        applyTheme(document.documentElement.dataset.theme !== 'dark');
+    }
+
+    // Keyboard shortcuts: 1-4 timeframes, arrows shift, t theme, Esc clear filter.
+    document.addEventListener('keydown', function (e) {
+        const tag = (e.target.tagName || '').toLowerCase();
+        if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+        if (e.key === '1') setQuickStats('today');
+        else if (e.key === '2') setQuickStats('week');
+        else if (e.key === '3') setQuickStats('month');
+        else if (e.key === '4') setQuickStats('all');
+        else if (e.key === 'ArrowLeft') shiftRange(-1);
+        else if (e.key === 'ArrowRight') shiftRange(1);
+        else if (e.key === 't' || e.key === 'T') toggleTheme();
+        else if (e.key === 'Escape') clearFilter();
+    });
+
+    // WebAssembly bootstrap — filled in by the dashboard-wasm build.
+    window.pianoteq = {
+        ready: false,
+        set_range: () => {}, set_piano_mode: () => {}, set_theme: () => {},
+        metrics: () => '{}', hero: () => '{}',
+        set_key_filter: () => {}, set_key_filter_name: () => {}, clear_filter: () => {},
+        current_key: () => '', current_piano_mode: () => 'hits',
+        calendar_date_at: () => '', weekly_date_at: () => '', calendar_cell_rect: () => '',
+    };
+    applyTheme(document.documentElement.dataset.theme === 'dark');
+    refresh();
+</script>
+
+{% if has_wasm %}
+<script type="module">
+{{ wasm_glue|safe }}
+
+(function () {
+    // Decode the inlined wasm binary and instantiate synchronously (no fetch,
+    // so this works from `file://`).
+    const bytes = Uint8Array.from(atob("{{ wasm_b64 }}"), c => c.charCodeAt(0));
+    initSync({ module: bytes });
+    window.pianoteq = {
+        ready: true,
+        set_range: (s, e) => set_range(s, e),
+        set_piano_mode: (m) => set_piano_mode(m),
+        set_theme: (d) => set_theme(d),
+        calendar_date_at: (x, y) => calendar_date_at(x, y),
+        weekly_date_at: (x, y) => weekly_date_at(x, y),
+        calendar_cell_rect: (x, y) => calendar_cell_rect(x, y),
+        metrics: () => metrics(),
+        hero: () => hero(),
+        set_key_filter: (m) => set_key_filter(m),
+        set_key_filter_name: (n) => set_key_filter_name(n),
+        clear_filter: () => clear_filter(),
+        current_key: () => current_key(),
+        current_piano_mode: () => current_piano_mode(),
+    };
+    init(JSON.stringify(DATA));
+    window.pianoteq.set_theme(document.documentElement.dataset.theme === 'dark');
+    refresh();
+
+    // Sparkline hover (registered after `init` so it runs after the wasm
+    // document handler, which hides the tooltip for non-chart targets).
+    const heroSpark = document.getElementById('heroSpark');
+    document.addEventListener('mousemove', function (e) {
+        if (e.target !== heroSpark || !heroWeekly.length) return;
+        const rect = heroSpark.getBoundingClientRect();
+        const i = Math.min(heroWeekly.length - 1, Math.floor(((e.clientX - rect.left) / rect.width) * heroWeekly.length));
+        const tip = document.getElementById('tooltip');
+        tip.innerHTML = '<div class="tip-title">' + heroWeekly[i][0] + '</div>' +
+            '<div class="tip-row">' + fmtDuration(heroWeekly[i][1] * 60) + '</div>';
+        tip.style.display = 'block';
+        const r = tip.getBoundingClientRect();
+        let left = e.clientX + 14;
+        if (left + r.width > window.innerWidth - 4) left = e.clientX - r.width - 14;
+        let top = e.clientY - r.height - 10;
+        if (top < 4) top = e.clientY + 14;
+        tip.style.left = left + 'px';
+        tip.style.top = top + 'px';
+    });
+    heroSpark.addEventListener('mouseleave', function () {
+        document.getElementById('tooltip').style.display = 'none';
+    });
+})();
+</script>
+{% endif %}
+</body>
+</html>

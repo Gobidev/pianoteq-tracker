@@ -1,6 +1,6 @@
 .venv/
 __pycache__/
-index.html
+/index.html
 crates/tracker-cli/wasm/
 /target/
 
