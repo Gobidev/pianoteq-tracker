@@ -20,7 +20,6 @@ The original Python version took ~28 s to scan a real 1,597-file archive. The Ru
 - **Per-Timeframe Analysis**: top-10 notes, weekly trend with a 7-day rolling average, monthly totals, and a cumulative practice-hours curve with a second series showing the running note count.
 - **Cumulative Practice per Key**: a line for every key's running practice total over the range — the most-practiced keys in distinct colors, the rest muted gray so 88 overlapping curves stay readable. Hover any line to highlight it (gray keys get a color) and see that key's exact cumulative total.
 - **Detail Overlay**: the six data-dense charts (calendar, key usage, punchcard, weekly trend, cumulative practice, per-key cumulative) expand to fill the browser tab with one click (`⛶`); Esc or a second click collapses it. The cumulative charts render **per week normally and per day in the overlay**, so the expanded view shows finer detail.
-- **Generation Timestamp**: the footer shows the exact local time the dashboard was generated (`2026-08-03 14:45:08`), not just the date.
 - **Dark Mode (default)**: one-click toggle (persisted in `localStorage`), re-theming the whole page including every chart. Keyboard shortcuts: `1–4` timeframes, `←/→` shift, `t` theme, `Esc` clear filter.
 
 ## Requirements
