@@ -344,17 +344,6 @@
                 </div>
             </div>
         </div>
-
-        <div class="card">
-            <div class="card-head">
-                <h5>Practice time per day</h5>
-                <span class="card-sub">1-year view &middot; click to focus &middot; drag to select</span>
-                <button class="fs-btn" data-fs="calendarChart" title="Fullscreen">&#x26F6;</button>
-            </div>
-            <div class="scrollable-x">
-                <canvas id="calendarChart" class="chart-scroll"></canvas>
-            </div>
-        </div>
     </section>
 
     <section id="keys" class="section">
@@ -368,13 +357,39 @@
             </div>
             {{ piano_html|safe }}
         </div>
+    </section>
+
+    <section id="cumulative" class="section">
+        <div class="grid grid-2">
+            <div class="card">
+                <div class="card-head">
+                    <h5>Cumulative practice</h5>
+                    <span class="card-sub">per week &middot; per day when fullscreen</span>
+                    <button class="fs-btn" data-fs="cumulativeChart" title="Fullscreen">&#x26F6;</button>
+                </div>
+                <canvas id="cumulativeChart" class="chart"></canvas>
+            </div>
+            <div class="card">
+                <div class="card-head">
+                    <h5>Cumulative practice per key</h5>
+                    <span class="card-sub">top 8 keys &middot; per week &middot; per day when fullscreen</span>
+                    <button class="fs-btn" data-fs="keyCumulativeChart" title="Fullscreen">&#x26F6;</button>
+                </div>
+                <canvas id="keyCumulativeChart" class="chart"></canvas>
+            </div>
+        </div>
+    </section>
+
+    <section id="calendar" class="section">
         <div class="card">
             <div class="card-head">
-                <h5>Key usage over time</h5>
-                <span class="card-sub">hits per week for all 88 keys</span>
-                <button class="fs-btn" data-fs="keyTrendChart" title="Fullscreen">&#x26F6;</button>
+                <h5>Practice time per day</h5>
+                <span class="card-sub">1-year view &middot; click to focus &middot; drag to select</span>
+                <button class="fs-btn" data-fs="calendarChart" title="Fullscreen">&#x26F6;</button>
             </div>
-            <canvas id="keyTrendChart" class="chart chart-tall"></canvas>
+            <div class="scrollable-x">
+                <canvas id="calendarChart" class="chart-scroll"></canvas>
+            </div>
         </div>
     </section>
 
@@ -424,23 +439,16 @@
                 <canvas id="histogramChart" class="chart chart-sm"></canvas>
             </div>
         </div>
-        <div class="grid grid-2">
-            <div class="card">
-                <div class="card-head">
-                    <h5>Cumulative practice</h5>
-                    <span class="card-sub">per week &middot; per day when fullscreen</span>
-                    <button class="fs-btn" data-fs="cumulativeChart" title="Fullscreen">&#x26F6;</button>
-                </div>
-                <canvas id="cumulativeChart" class="chart"></canvas>
+    </section>
+
+    <section id="key-trend" class="section">
+        <div class="card">
+            <div class="card-head">
+                <h5>Key usage over time</h5>
+                <span class="card-sub">hits per week for all 88 keys</span>
+                <button class="fs-btn" data-fs="keyTrendChart" title="Fullscreen">&#x26F6;</button>
             </div>
-            <div class="card">
-                <div class="card-head">
-                    <h5>Cumulative practice per key</h5>
-                    <span class="card-sub">top 8 keys &middot; per week &middot; per day when fullscreen</span>
-                    <button class="fs-btn" data-fs="keyCumulativeChart" title="Fullscreen">&#x26F6;</button>
-                </div>
-                <canvas id="keyCumulativeChart" class="chart"></canvas>
-            </div>
+            <canvas id="keyTrendChart" class="chart chart-tall"></canvas>
         </div>
     </section>
 
