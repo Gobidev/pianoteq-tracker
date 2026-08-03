@@ -167,7 +167,7 @@ impl From<&SessionRecord> for SessionRecordJson {
 /// in the generated HTML).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DashboardData {
-    /// ISO date the dashboard was generated.
+    /// Local date + time the dashboard was generated.
     pub generated_at: String,
     /// Chronologically sorted daily records.
     pub records: Vec<DayRecordJson>,
@@ -178,7 +178,7 @@ pub struct DashboardData {
 /// Build the browser-facing dataset from finalized daily records.
 pub fn dashboard_data(records: &[DayRecord]) -> DashboardData {
     DashboardData {
-        generated_at: chrono::Local::now().format("%Y-%m-%d").to_string(),
+        generated_at: chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
         records: records.iter().map(DayRecordJson::from).collect(),
         sessions: records
             .iter()

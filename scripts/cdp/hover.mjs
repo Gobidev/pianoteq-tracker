@@ -93,6 +93,21 @@ await new Promise((r) => setTimeout(r, 80));
 t = await tip();
 check('cumulative tooltip', t.display === 'block' && t.text.includes('practice') && t.text.includes('notes'), t.text);
 
+// 5c. Per-key cumulative hover highlight: capture the clean baseline first,
+// then hovering the chart re-renders with the nearest line highlighted, and
+// leaving restores the baseline render.
+const kcBase = await ev(`document.getElementById('keyCumulativeChart').toDataURL()`);
+await ev(`window.__hover('keyCumulativeChart', 0.5, 0.5)`);
+await new Promise((r) => setTimeout(r, 120));
+t = await tip();
+check('keyCumulative tooltip', t.display === 'block' && t.text.includes('—'), t.text);
+const kcHover = await ev(`document.getElementById('keyCumulativeChart').toDataURL()`);
+check('keyCumulative hover highlights line', kcHover !== kcBase);
+await ev(`window.__hover('keyCumulativeChart', 0.99, 0.02)`);
+await new Promise((r) => setTimeout(r, 120));
+const kcRestored = await ev(`document.getElementById('keyCumulativeChart').toDataURL()`);
+check('keyCumulative highlight clears on leave', kcRestored === kcBase);
+
 await ev(`window.__hover('histogramChart', 0.1, 0.5)`);
 await new Promise((r) => setTimeout(r, 80));
 t = await tip();

@@ -170,6 +170,18 @@
     }
     .card-head h5 { margin: 0; font-size: 0.95rem; font-weight: 700; }
     .card-sub { color: var(--muted); font-size: 0.8rem; font-weight: 400; }
+    .fs-btn {
+        background: none; border: 1px solid var(--border); color: var(--muted);
+        border-radius: 6px; cursor: pointer; padding: 2px 8px; font-size: 0.85rem; line-height: 1.2;
+    }
+    .fs-btn:hover { color: var(--text); border-color: var(--text); }
+    .card.fs-open {
+        position: fixed; inset: 0; z-index: 900; margin: 0; border: none; border-radius: 0;
+        background: var(--bg); display: flex; flex-direction: column; overflow: auto;
+    }
+    .card.fs-open .card-head { flex-shrink: 0; }
+    .card.fs-open canvas.chart { flex: 1; width: 100%; min-height: 0; height: auto; }
+    .card.fs-open .scrollable-x { flex: 1; min-height: 0; overflow: auto; }
 
     .grid { display: grid; grid-template-columns: 1fr; gap: 20px; }
     @media (min-width: 992px) { .grid-2 { grid-template-columns: 1fr 1fr; } }
@@ -337,6 +349,7 @@
             <div class="card-head">
                 <h5>Practice time per day</h5>
                 <span class="card-sub">1-year view &middot; click to focus &middot; drag to select</span>
+                <button class="fs-btn" data-fs="calendarChart" title="Fullscreen">&#x26F6;</button>
             </div>
             <div class="scrollable-x">
                 <canvas id="calendarChart" class="chart-scroll"></canvas>
@@ -359,6 +372,7 @@
             <div class="card-head">
                 <h5>Key usage over time</h5>
                 <span class="card-sub">hits per week for all 88 keys</span>
+                <button class="fs-btn" data-fs="keyTrendChart" title="Fullscreen">&#x26F6;</button>
             </div>
             <canvas id="keyTrendChart" class="chart chart-tall"></canvas>
         </div>
@@ -379,6 +393,7 @@
             <div class="card-head">
                 <h5>Punchcard heatmap</h5>
                 <span class="card-sub">time of day &times; day of week</span>
+                <button class="fs-btn" data-fs="punchcardChart" title="Fullscreen">&#x26F6;</button>
             </div>
             <canvas id="punchcardChart" class="chart"></canvas>
         </div>
@@ -390,6 +405,7 @@
                 <div class="card-head">
                     <h5>Weekly trend</h5>
                     <span class="card-sub">with 7-day rolling average</span>
+                    <button class="fs-btn" data-fs="weeklyChart" title="Fullscreen">&#x26F6;</button>
                 </div>
                 <canvas id="weeklyChart" class="chart"></canvas>
             </div>
@@ -410,8 +426,20 @@
         </div>
         <div class="grid grid-2">
             <div class="card">
-                <div class="card-head"><h5>Cumulative practice</h5></div>
+                <div class="card-head">
+                    <h5>Cumulative practice</h5>
+                    <span class="card-sub">per week &middot; per day when fullscreen</span>
+                    <button class="fs-btn" data-fs="cumulativeChart" title="Fullscreen">&#x26F6;</button>
+                </div>
                 <canvas id="cumulativeChart" class="chart"></canvas>
+            </div>
+            <div class="card">
+                <div class="card-head">
+                    <h5>Cumulative practice per key</h5>
+                    <span class="card-sub">top 8 keys &middot; per week &middot; per day when fullscreen</span>
+                    <button class="fs-btn" data-fs="keyCumulativeChart" title="Fullscreen">&#x26F6;</button>
+                </div>
+                <canvas id="keyCumulativeChart" class="chart"></canvas>
             </div>
         </div>
     </section>
@@ -942,6 +970,7 @@
         set_key_filter: () => {}, set_key_filter_name: () => {}, clear_filter: () => {},
         current_key: () => '', current_piano_mode: () => 'hits',
         calendar_date_at: () => '', weekly_date_at: () => '', calendar_cell_rect: () => '',
+        resize: () => {}, set_focus: () => {},
     };
     applyTheme(document.documentElement.dataset.theme === 'dark');
     refresh();
@@ -971,10 +1000,42 @@
         clear_filter: () => clear_filter(),
         current_key: () => current_key(),
         current_piano_mode: () => current_piano_mode(),
+        resize: () => resize(),
+        set_focus: (id) => set_focus(id),
     };
     init(JSON.stringify(DATA));
     window.pianoteq.set_theme(document.documentElement.dataset.theme === 'dark');
     refresh();
+
+    // Detail views: a chart card can be expanded to fill the tab (not the
+    // whole screen); while focused, the cumulative charts switch from weekly
+    // to per-day granularity.
+    function toggleFocus(btn) {
+        const id = btn.dataset.fs;
+        const card = btn.closest('.card');
+        const open = card.classList.contains('fs-open');
+        document.querySelectorAll('.card.fs-open').forEach((c) => c.classList.remove('fs-open'));
+        if (!open) {
+            card.classList.add('fs-open');
+            window.pianoteq.set_focus(id);
+        } else {
+            window.pianoteq.set_focus('');
+        }
+        requestAnimationFrame(() => {
+            window.pianoteq.resize();
+            syncCalOverlay();
+        });
+    }
+    document.addEventListener('click', function (e) {
+        const btn = e.target.closest('.fs-btn');
+        if (btn) toggleFocus(btn);
+    });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && document.querySelector('.card.fs-open')) {
+            const btn = document.querySelector('.card.fs-open .fs-btn');
+            if (btn) toggleFocus(btn);
+        }
+    });
 
     // Sparkline hover (registered after `init` so it runs after the wasm
     // document handler, which hides the tooltip for non-chart targets).

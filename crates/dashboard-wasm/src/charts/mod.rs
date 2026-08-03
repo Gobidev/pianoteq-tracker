@@ -5,6 +5,7 @@ pub mod calendar;
 pub mod cumulative;
 pub mod hbars;
 pub mod histogram;
+pub mod keycumulative;
 pub mod keygrid;
 pub mod line;
 pub mod polar;
@@ -133,9 +134,13 @@ pub fn draw_grid(
 }
 
 /// Tooltip text for the chart under `(x, y)`, or `None` outside any data area.
+/// `focused` is the canvas id currently expanded to fill the tab (or `""`);
+/// the cumulative charts use their daily series when focused and weekly
+/// otherwise.
 #[allow(clippy::too_many_arguments)]
 pub fn hit_test(
     id: &str,
+    focused: &str,
     w: f64,
     h: f64,
     stats: &RangeStats,
@@ -164,7 +169,22 @@ pub fn hit_test(
             let values: Vec<f64> = monthly.iter().map(|(_, v)| *v).collect();
             bars::hit_test(w, h, &labels, &values, x, y)
         }
-        "cumulativeChart" => cumulative::hit_test(w, h, &stats.weekly, &stats.weekly_notes, x, y),
+        "cumulativeChart" => {
+            let (series, notes) = if focused == "cumulativeChart" {
+                (&stats.daily, &stats.daily_notes)
+            } else {
+                (&stats.weekly, &stats.weekly_notes)
+            };
+            cumulative::hit_test(w, h, series, notes, x, y)
+        }
+        "keyCumulativeChart" => {
+            let series = if focused == "keyCumulativeChart" {
+                &stats.key_days_minutes
+            } else {
+                &stats.key_weeks_minutes
+            };
+            keycumulative::hit_test(w, h, series, x, y)
+        }
         "histogramChart" => {
             let counts = histogram::counts(sessions_secs);
             histogram::hit_test(w, h, &counts, x, y)
@@ -182,37 +202,132 @@ pub fn render_all(app: &App) {
     let sessions_secs = dataset.sessions_secs_for_key();
     let theme = Theme::new(*app.dark.borrow());
     let filter = *app.key_filter.borrow();
+    let focused = app.focused.borrow().clone();
+    let hover_key = *app.hover_key.borrow();
     drop(dataset);
 
     for (id, _el, canvas) in &app.canvases {
         canvas.clear();
-        match id.as_str() {
-            "timeOfDayChart" => polar::polar(canvas, &stats.time_of_day, &theme),
-            "dayOfWeekChart" => {
-                let labels: Vec<String> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
-                    .iter()
-                    .map(|s| s.to_string())
-                    .collect();
-                bars::vertical(canvas, &labels, &stats.day_of_week, "#10b981", &theme);
-            }
-            "calendarChart" => calendar::calendar(canvas, &daily, filter.is_some(), &theme),
-            "punchcardChart" => punchcard::punchcard(canvas, &stats.punchcard, &theme),
-            "topNotesChart" => hbars::hbars(canvas, &stats.top_notes, &theme),
-            "keyTrendChart" => keygrid::keygrid(canvas, &stats.key_weeks, filter, &theme),
-            "weeklyChart" => line::weekly(canvas, &stats.weekly, &theme),
-            "monthlyChart" => {
-                let labels: Vec<String> = monthly.iter().map(|(m, _)| m.clone()).collect();
-                let values: Vec<f64> = monthly.iter().map(|(_, v)| *v).collect();
-                bars::vertical(canvas, &labels, &values, "#8b5cf6", &theme);
-            }
-            "cumulativeChart" => {
-                cumulative::cumulative(canvas, &stats.weekly, &stats.weekly_notes, &theme)
-            }
-            "histogramChart" => {
-                let counts = histogram::counts(&sessions_secs);
-                histogram::histogram(canvas, &counts, &theme);
-            }
-            _ => {}
+        draw_chart(
+            id,
+            canvas,
+            &stats,
+            &monthly,
+            &daily,
+            &sessions_secs,
+            &theme,
+            filter,
+            &focused,
+            hover_key,
+        );
+    }
+}
+
+/// Redraw a single chart card (used to update the per-key cumulative
+/// highlight without re-rendering the whole dashboard).
+pub fn render_one(app: &App, id: &str) {
+    let dataset = app.dataset.borrow();
+    let stats: RangeStats = dataset.range_stats();
+    let monthly = dataset.monthly();
+    let daily = dataset.calendar_minutes();
+    let sessions_secs = dataset.sessions_secs_for_key();
+    let theme = Theme::new(*app.dark.borrow());
+    let filter = *app.key_filter.borrow();
+    let focused = app.focused.borrow().clone();
+    let hover_key = *app.hover_key.borrow();
+    drop(dataset);
+
+    for (cid, _el, canvas) in &app.canvases {
+        if cid != id {
+            continue;
         }
+        canvas.clear();
+        draw_chart(
+            cid,
+            canvas,
+            &stats,
+            &monthly,
+            &daily,
+            &sessions_secs,
+            &theme,
+            filter,
+            &focused,
+            hover_key,
+        );
+        break;
+    }
+}
+
+/// Nearest key index under `(x, y)` for the per-key cumulative chart, for the
+/// hover highlight. Chooses the day series when the card is focused (tab
+/// overlay) and the week series otherwise, mirroring `hit_test`.
+pub fn keycumulative_hover_key(
+    focused: &str,
+    stats: &RangeStats,
+    w: f64,
+    h: f64,
+    x: f64,
+    y: f64,
+) -> Option<usize> {
+    let series = if focused == "keyCumulativeChart" {
+        &stats.key_days_minutes
+    } else {
+        &stats.key_weeks_minutes
+    };
+    keycumulative::hit_key(w, h, series, x, y)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_chart(
+    id: &str,
+    canvas: &dyn Canvas,
+    stats: &RangeStats,
+    monthly: &[(String, f64)],
+    daily: &[(String, f64)],
+    sessions_secs: &[u32],
+    theme: &Theme,
+    filter: Option<u8>,
+    focused: &str,
+    hover_key: Option<usize>,
+) {
+    match id {
+        "timeOfDayChart" => polar::polar(canvas, &stats.time_of_day, theme),
+        "dayOfWeekChart" => {
+            let labels: Vec<String> = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            bars::vertical(canvas, &labels, &stats.day_of_week, "#10b981", theme);
+        }
+        "calendarChart" => calendar::calendar(canvas, daily, filter.is_some(), theme),
+        "punchcardChart" => punchcard::punchcard(canvas, &stats.punchcard, theme),
+        "topNotesChart" => hbars::hbars(canvas, &stats.top_notes, theme),
+        "keyTrendChart" => keygrid::keygrid(canvas, &stats.key_weeks, filter, theme),
+        "weeklyChart" => line::weekly(canvas, &stats.weekly, theme),
+        "monthlyChart" => {
+            let labels: Vec<String> = monthly.iter().map(|(m, _)| m.clone()).collect();
+            let values: Vec<f64> = monthly.iter().map(|(_, v)| *v).collect();
+            bars::vertical(canvas, &labels, &values, "#8b5cf6", theme);
+        }
+        "cumulativeChart" => {
+            if focused == "cumulativeChart" {
+                cumulative::cumulative(canvas, &stats.daily, &stats.daily_notes, theme);
+            } else {
+                cumulative::cumulative(canvas, &stats.weekly, &stats.weekly_notes, theme);
+            }
+        }
+        "keyCumulativeChart" => {
+            let series = if focused == "keyCumulativeChart" {
+                &stats.key_days_minutes
+            } else {
+                &stats.key_weeks_minutes
+            };
+            keycumulative::keycumulative(canvas, series, theme, hover_key);
+        }
+        "histogramChart" => {
+            let counts = histogram::counts(sessions_secs);
+            histogram::histogram(canvas, &counts, theme);
+        }
+        _ => {}
     }
 }

@@ -18,7 +18,7 @@ thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
 }
 
-const CHART_IDS: [&str; 10] = [
+const CHART_IDS: [&str; 11] = [
     "timeOfDayChart",
     "dayOfWeekChart",
     "calendarChart",
@@ -29,6 +29,7 @@ const CHART_IDS: [&str; 10] = [
     "monthlyChart",
     "histogramChart",
     "cumulativeChart",
+    "keyCumulativeChart",
 ];
 
 struct App {
@@ -37,6 +38,8 @@ struct App {
     mode: RefCell<String>,
     dark: RefCell<bool>,
     key_filter: RefCell<Option<u8>>,
+    focused: RefCell<String>,
+    hover_key: RefCell<Option<usize>>,
     tooltip: HtmlElement,
 }
 
@@ -80,13 +83,15 @@ pub fn init(data_json: &str) -> Result<(), JsValue> {
         mode: RefCell::new("hits".to_string()),
         dark: RefCell::new(false),
         key_filter: RefCell::new(None),
+        focused: RefCell::new(String::new()),
+        hover_key: RefCell::new(None),
         tooltip,
     });
 
     // Re-render on window resize (devicePixelRatio may change too).
     let app_resize = Rc::clone(&app);
     let resize_cb = Closure::<dyn FnMut(web_sys::Event)>::wrap(Box::new(move |_| {
-        resize(&app_resize);
+        resize_app(&app_resize);
     }));
     window.set_onresize(Some(resize_cb.as_ref().unchecked_ref()));
     resize_cb.forget();
@@ -106,7 +111,7 @@ pub fn init(data_json: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-fn resize(app: &App) {
+fn resize_app(app: &App) {
     let window = web_sys::window().unwrap();
     let dpr = window.device_pixel_ratio();
     for (_id, canvas, ctx) in &app.canvases {
@@ -123,18 +128,44 @@ fn resize(app: &App) {
     render_piano(app);
 }
 
+/// Re-measure every canvas (HiDPI-aware) and redraw. Called by JS on window
+/// resize and when a chart card is expanded to fill the tab or collapsed.
+#[wasm_bindgen]
+pub fn resize() {
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            resize_app(app);
+        }
+    });
+}
+
+/// Set which chart card is currently expanded to fill the tab (canvas id, or
+/// `""` for none). The cumulative charts render at day granularity while
+/// focused and weekly otherwise, so the expanded view shows finer detail.
+#[wasm_bindgen]
+pub fn set_focus(id: &str) {
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            *app.focused.borrow_mut() = id.to_string();
+        }
+    });
+}
+
 /// Show a tooltip over a chart, or hide it when hovering empty space. The
 /// piano keyboard is handled by the JS tooltip handlers, so we leave it alone.
 fn hover(app: &App, ev: &MouseEvent) {
     let Some(target) = ev.target().and_then(|t| t.dyn_into::<Element>().ok()) else {
+        clear_key_hover(app);
         app.tooltip.style().set_property("display", "none").ok();
         return;
     };
     if target.closest(".piano").ok().flatten().is_some() {
+        clear_key_hover(app);
         return;
     }
     let id = target.id();
     if !CHART_IDS.contains(&id.as_str()) {
+        clear_key_hover(app);
         app.tooltip.style().set_property("display", "none").ok();
         return;
     }
@@ -154,11 +185,32 @@ fn hover(app: &App, ev: &MouseEvent) {
     let daily = app.dataset.borrow().calendar_minutes();
     let monthly = app.dataset.borrow().monthly();
     let sessions_secs = app.dataset.borrow().sessions_secs_for_key();
-    let Some(text) = charts::hit_test(&id, w, h, &stats, &daily, &monthly, &sessions_secs, x, y)
-    else {
+    let focused = app.focused.borrow().clone();
+    let Some(text) = charts::hit_test(
+        &id,
+        &focused,
+        w,
+        h,
+        &stats,
+        &daily,
+        &monthly,
+        &sessions_secs,
+        x,
+        y,
+    ) else {
+        clear_key_hover(app);
         app.tooltip.style().set_property("display", "none").ok();
         return;
     };
+    if id == "keyCumulativeChart" {
+        let k = charts::keycumulative_hover_key(&focused, &stats, w, h, x, y);
+        if k != *app.hover_key.borrow() {
+            *app.hover_key.borrow_mut() = k;
+            charts::render_one(app, "keyCumulativeChart");
+        }
+    } else if app.hover_key.borrow().is_some() {
+        clear_key_hover(app);
+    }
     app.tooltip.set_text_content(Some(&text));
     app.tooltip.style().set_property("display", "block").ok();
 
@@ -185,6 +237,15 @@ fn hover(app: &App, ev: &MouseEvent) {
         .ok();
 }
 
+/// Drop the per-key cumulative hover highlight (and redraw that chart) if one
+/// is active. Called whenever the cursor leaves the chart or the state that
+/// feeds it changes.
+fn clear_key_hover(app: &App) {
+    if app.hover_key.borrow_mut().take().is_some() {
+        charts::render_one(app, "keyCumulativeChart");
+    }
+}
+
 fn viewport_width() -> f64 {
     web_sys::window()
         .and_then(|w| w.inner_width().ok())
@@ -203,6 +264,7 @@ pub fn set_range(start_iso: &str, end_iso: &str) {
                 .set_range(start_iso.to_string(), end_iso.to_string());
             charts::render_all(app);
             render_piano(app);
+            clear_key_hover(app);
             app.tooltip.style().set_property("display", "none").ok();
         }
     });
@@ -278,6 +340,7 @@ pub fn clear_filter() {
             app.dataset.borrow_mut().clear_key_filter();
             charts::render_all(app);
             render_piano(app);
+            clear_key_hover(app);
             app.tooltip.style().set_property("display", "none").ok();
         }
     });
@@ -361,6 +424,7 @@ pub fn set_theme(dark: bool) {
             *app.dark.borrow_mut() = dark;
             charts::render_all(app);
             render_piano(app);
+            clear_key_hover(app);
             app.tooltip.style().set_property("display", "none").ok();
         }
     });

@@ -13,6 +13,7 @@ const CH = [
   'monthlyChart',
   'histogramChart',
   'cumulativeChart',
+  'keyCumulativeChart',
 ];
 
 const port = Number(process.env.CDP_PORT || '9333');
@@ -319,7 +320,54 @@ check('popup closes after picking', await ev(`document.getElementById('range-pop
 await ev(`document.getElementById('btn-all').click()`);
 await new Promise((r) => setTimeout(r, 200));
 
-// 10. No uncaught console exceptions.
+// 10. Detail overlay: clicking a .fs-btn fills the tab (not native
+// fullscreen), the canvas grows, hover still shows a tooltip, Esc closes it.
+await ev(`document.querySelector('.fs-btn[data-fs="cumulativeChart"]').click()`);
+await new Promise((r) => setTimeout(r, 300));
+const ov = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const btn = document.querySelector('.fs-btn[data-fs="cumulativeChart"]');
+    const card = btn.closest('.card');
+    const c = document.getElementById('cumulativeChart');
+    return {
+      open: card.classList.contains('fs-open'),
+      native: document.fullscreenElement !== null,
+      w: c.clientWidth,
+      h: c.clientHeight,
+      fixed: getComputedStyle(card).position,
+      z: getComputedStyle(card).zIndex,
+    };
+  })())`),
+);
+check('overlay opens on fs-btn', ov.open, JSON.stringify(ov));
+check('overlay is not native fullscreen', !ov.native);
+check('overlay card is fixed to viewport', ov.fixed === 'fixed' && ov.z === '900', JSON.stringify(ov));
+check('overlay canvas grows', ov.w > 600 && ov.h > 320, `${ov.w}x${ov.h}`);
+
+const ovTip = JSON.parse(
+  await ev(`(() => {
+    const c = document.getElementById('cumulativeChart');
+    const r = c.getBoundingClientRect();
+    c.dispatchEvent(new MouseEvent('mousemove', { clientX: r.left + 0.5 * r.width, clientY: r.top + 0.5 * r.height, bubbles: true }));
+    const tip = document.getElementById('tooltip');
+    return JSON.stringify({ display: tip.style.display, text: tip.innerText, z: getComputedStyle(tip).zIndex });
+  })()`),
+);
+check('overlay hover shows tooltip', ovTip.display === 'block' && ovTip.text.includes('practice') && ovTip.text.includes('notes'), ovTip.text.replace(/\n/g, ' / '));
+check('tooltip paints above overlay', ovTip.z === '9999', ovTip.z);
+
+await ev(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+await new Promise((r) => setTimeout(r, 300));
+const ovEsc = JSON.parse(
+  await ev(`JSON.stringify({
+    open: document.querySelector('.card.fs-open') !== null,
+    h: document.getElementById('cumulativeChart').clientHeight,
+  })`),
+);
+check('Esc closes overlay', !ovEsc.open, JSON.stringify(ovEsc));
+check('canvas restored after close', ovEsc.h < 380, `h=${ovEsc.h}`);
+
+// 11. No uncaught console exceptions.
 check('no console errors', logs.length === 0, logs.slice(0, 3).join('; '));
 
 close();

@@ -17,7 +17,10 @@ The original Python version took ~28 s to scan a real 1,597-file archive. The Ru
 - **GitHub-Style Contribution Calendar**: practice time per day over the last year; hover any day for its exact minutes (the square highlights), click to jump the date picker, drag to brush-select a range (the region highlights while dragging).
 - **Key Usage Over Time**: a heatmap of all 88 keys (rows) across every week (columns), so you can spot register trends at a glance.
 - **Punchcard & Polar Charts**: time-of-day and day-of-week practice patterns.
-- **Per-Timeframe Analysis**: top-10 notes, weekly trend with a 7-day rolling average, monthly totals, and a cumulative practice-hours curve.
+- **Per-Timeframe Analysis**: top-10 notes, weekly trend with a 7-day rolling average, monthly totals, and a cumulative practice-hours curve with a second series showing the running note count.
+- **Cumulative Practice per Key**: a line for every key's running practice total over the range — the most-practiced keys in distinct colors, the rest muted gray so 88 overlapping curves stay readable. Hover any line to highlight it (gray keys get a color) and see that key's exact cumulative total.
+- **Detail Overlay**: the six data-dense charts (calendar, key usage, punchcard, weekly trend, cumulative practice, per-key cumulative) expand to fill the browser tab with one click (`⛶`); Esc or a second click collapses it. The cumulative charts render **per week normally and per day in the overlay**, so the expanded view shows finer detail.
+- **Generation Timestamp**: the footer shows the exact local time the dashboard was generated (`2026-08-03 14:45:08`), not just the date.
 - **Dark Mode (default)**: one-click toggle (persisted in `localStorage`), re-theming the whole page including every chart. Keyboard shortcuts: `1–4` timeframes, `←/→` shift, `t` theme, `Esc` clear filter.
 
 ## Requirements
@@ -65,7 +68,7 @@ The tool watches the archive directory, debounces bursts of writes (Pianoteq sav
 
 - `crates/tracker-core` — pure logic: MIDI parsing, session aggregation, ranges, streaks (no I/O; unit tested).
 - `crates/tracker-cli` — the `pianoteq_tracker` binary: archive scanning, HTML generation, wasm embedding.
-- `crates/dashboard-wasm` — WASM chart rendering: canvas abstraction, color scales, and the 10 chart modules + piano/keyboard coloring.
+- `crates/dashboard-wasm` — WASM chart rendering: canvas abstraction, color scales, and the 11 chart modules + piano/keyboard coloring.
 
 ## CDP Tests
 

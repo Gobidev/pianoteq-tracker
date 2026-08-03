@@ -27,6 +27,18 @@ pub struct RangeStats {
     /// Weekly notes played within the range, aligned with [`RangeStats::weekly`]
     /// (same week keys and order).
     pub weekly_notes: Vec<(String, u64)>,
+    /// Practice minutes per practice day within the range (key-filter aware),
+    /// chronological. Feeds the cumulative charts' day granularity (fullscreen).
+    pub daily: Vec<(String, f64)>,
+    /// Notes played per practice day within the range, aligned with
+    /// [`RangeStats::daily`].
+    pub daily_notes: Vec<(String, u64)>,
+    /// Per-week per-key practice minutes within the range, chronological.
+    /// `[f64; 88]` is indexed by `midi - MIDI_MIN`. Unfiltered (all keys).
+    pub key_weeks_minutes: Vec<(String, [f64; 88])>,
+    /// Per-day per-key practice minutes within the range, chronological.
+    /// Unfiltered (all keys).
+    pub key_days_minutes: Vec<(String, [f64; 88])>,
     /// Top-10 (note name, hit count) sorted descending.
     pub top_notes: Vec<(String, u64)>,
     /// Per-week per-key hit counts, chronologically sorted. `[u64; 88]` is
@@ -46,6 +58,10 @@ impl Default for RangeStats {
             punchcard: [[0.0; 24]; 7],
             weekly: Vec::new(),
             weekly_notes: Vec::new(),
+            daily: Vec::new(),
+            daily_notes: Vec::new(),
+            key_weeks_minutes: Vec::new(),
+            key_days_minutes: Vec::new(),
             top_notes: Vec::new(),
             key_weeks: Vec::new(),
             hits: [0u64; 88],
@@ -215,17 +231,18 @@ pub fn aggregate<'a>(
     let mut stats = RangeStats::default();
     let mut weeks: Vec<(String, f64, u64)> = Vec::new();
     let mut key_weeks: Vec<(String, [u64; 88])> = Vec::new();
+    let mut key_weeks_min: Vec<(String, [f64; 88])> = Vec::new();
     let mut hits = [0u64; 88];
     let mut vel_sums = [0u64; 88];
 
     for r in records {
+        let total_hits: u64 = r.hits.iter().map(|&h| h as u64).sum();
         let share = match key {
             None => 1.0,
             Some(k) => {
-                let total: u64 = r.hits.iter().map(|&h| h as u64).sum();
-                if total > 0 {
+                if total_hits > 0 {
                     let idx = (k as usize) - MIDI_MIN as usize;
-                    r.hits.get(idx).copied().unwrap_or(0) as f64 / total as f64
+                    r.hits.get(idx).copied().unwrap_or(0) as f64 / total_hits as f64
                 } else {
                     0.0
                 }
@@ -242,23 +259,47 @@ pub fn aggregate<'a>(
             stats.punchcard[dow][h] += *secs as f64 * share;
         }
 
-        // Notes attributable to the current range's week: all hits without a
-        // key filter, or just the filtered key's hits when one is active.
-        let week_notes: u64 = match key {
-            None => r.hits.iter().map(|&h| h as u64).sum(),
+        // Notes attributable to this day: all hits without a key filter, or
+        // just the filtered key's hits when one is active.
+        let notes_attr: u64 = match key {
+            None => total_hits,
             Some(k) => {
                 let idx = (k as usize) - MIDI_MIN as usize;
                 r.hits.get(idx).copied().unwrap_or(0) as u64
             }
         };
+        // Per-key practice minutes for this day (all keys, unfiltered) via the
+        // day-share approximation — the cumulative-per-key chart always shows
+        // every key regardless of the active filter.
+        let day_min = minutes(r.secs as f64);
+        let mut kmin = [0.0f64; 88];
+        if total_hits > 0 {
+            for (i, h) in r.hits.iter().enumerate() {
+                kmin[i] = day_min * (*h as f64 / total_hits as f64);
+            }
+        }
+
+        // Daily series (the cumulative charts switch to these in fullscreen).
+        stats.daily.push((r.d.clone(), day_min * share));
+        stats.daily_notes.push((r.d.clone(), notes_attr));
+        stats.key_days_minutes.push((r.d.clone(), kmin));
+
         let week_start = date - Duration::days(dow as i64);
         let key = week_start.format("%Y-%m-%d").to_string();
         match weeks.last_mut() {
             Some((k, v, n)) if *k == key => {
                 *v += r.secs as f64 * share;
-                *n += week_notes;
+                *n += notes_attr;
             }
-            _ => weeks.push((key.clone(), r.secs as f64 * share, week_notes)),
+            _ => weeks.push((key.clone(), r.secs as f64 * share, notes_attr)),
+        }
+        match key_weeks_min.last_mut() {
+            Some((k, arr)) if *k == key => {
+                for (i, v) in kmin.iter().enumerate() {
+                    arr[i] += *v;
+                }
+            }
+            _ => key_weeks_min.push((key.clone(), kmin)),
         }
         match key_weeks.last_mut() {
             Some((k, arr)) if *k == key => {
@@ -309,6 +350,7 @@ pub fn aggregate<'a>(
         .collect();
     stats.weekly_notes = weeks.iter().map(|(k, _, n)| (k.clone(), *n)).collect();
     stats.key_weeks = key_weeks;
+    stats.key_weeks_minutes = key_weeks_min;
 
     let mut ranked: Vec<(u8, u64)> = hits
         .iter()
