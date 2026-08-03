@@ -164,7 +164,7 @@ pub fn hit_test(
             let values: Vec<f64> = monthly.iter().map(|(_, v)| *v).collect();
             bars::hit_test(w, h, &labels, &values, x, y)
         }
-        "cumulativeChart" => cumulative::hit_test(w, h, &stats.weekly, x, y),
+        "cumulativeChart" => cumulative::hit_test(w, h, &stats.weekly, &stats.weekly_notes, x, y),
         "histogramChart" => {
             let counts = histogram::counts(sessions_secs);
             histogram::hit_test(w, h, &counts, x, y)
@@ -205,7 +205,9 @@ pub fn render_all(app: &App) {
                 let values: Vec<f64> = monthly.iter().map(|(_, v)| *v).collect();
                 bars::vertical(canvas, &labels, &values, "#8b5cf6", &theme);
             }
-            "cumulativeChart" => cumulative::cumulative(canvas, &stats.weekly, &theme),
+            "cumulativeChart" => {
+                cumulative::cumulative(canvas, &stats.weekly, &stats.weekly_notes, &theme)
+            }
             "histogramChart" => {
                 let counts = histogram::counts(&sessions_secs);
                 histogram::histogram(canvas, &counts, &theme);

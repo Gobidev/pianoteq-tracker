@@ -24,6 +24,9 @@ pub struct RangeStats {
     pub punchcard: [[f64; 24]; 7],
     /// Sorted (week-start ISO, minutes) — every week present in the range.
     pub weekly: Vec<(String, f64)>,
+    /// Weekly notes played within the range, aligned with [`RangeStats::weekly`]
+    /// (same week keys and order).
+    pub weekly_notes: Vec<(String, u64)>,
     /// Top-10 (note name, hit count) sorted descending.
     pub top_notes: Vec<(String, u64)>,
     /// Per-week per-key hit counts, chronologically sorted. `[u64; 88]` is
@@ -42,6 +45,7 @@ impl Default for RangeStats {
             day_of_week: [0.0; 7],
             punchcard: [[0.0; 24]; 7],
             weekly: Vec::new(),
+            weekly_notes: Vec::new(),
             top_notes: Vec::new(),
             key_weeks: Vec::new(),
             hits: [0u64; 88],
@@ -209,7 +213,7 @@ pub fn aggregate<'a>(
     key: Option<u8>,
 ) -> RangeStats {
     let mut stats = RangeStats::default();
-    let mut weeks: Vec<(String, f64)> = Vec::new();
+    let mut weeks: Vec<(String, f64, u64)> = Vec::new();
     let mut key_weeks: Vec<(String, [u64; 88])> = Vec::new();
     let mut hits = [0u64; 88];
     let mut vel_sums = [0u64; 88];
@@ -238,11 +242,23 @@ pub fn aggregate<'a>(
             stats.punchcard[dow][h] += *secs as f64 * share;
         }
 
+        // Notes attributable to the current range's week: all hits without a
+        // key filter, or just the filtered key's hits when one is active.
+        let week_notes: u64 = match key {
+            None => r.hits.iter().map(|&h| h as u64).sum(),
+            Some(k) => {
+                let idx = (k as usize) - MIDI_MIN as usize;
+                r.hits.get(idx).copied().unwrap_or(0) as u64
+            }
+        };
         let week_start = date - Duration::days(dow as i64);
         let key = week_start.format("%Y-%m-%d").to_string();
         match weeks.last_mut() {
-            Some((k, v)) if *k == key => *v += r.secs as f64 * share,
-            _ => weeks.push((key.clone(), r.secs as f64 * share)),
+            Some((k, v, n)) if *k == key => {
+                *v += r.secs as f64 * share;
+                *n += week_notes;
+            }
+            _ => weeks.push((key.clone(), r.secs as f64 * share, week_notes)),
         }
         match key_weeks.last_mut() {
             Some((k, arr)) if *k == key => {
@@ -287,7 +303,11 @@ pub fn aggregate<'a>(
     stats.punchcard.iter_mut().for_each(|row| {
         row.iter_mut().for_each(|v| *v = minutes(*v));
     });
-    stats.weekly = weeks.into_iter().map(|(k, v)| (k, minutes(v))).collect();
+    stats.weekly = weeks
+        .iter()
+        .map(|(k, v, _)| (k.clone(), minutes(*v)))
+        .collect();
+    stats.weekly_notes = weeks.iter().map(|(k, _, n)| (k.clone(), *n)).collect();
     stats.key_weeks = key_weeks;
 
     let mut ranked: Vec<(u8, u64)> = hits

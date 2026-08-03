@@ -91,7 +91,7 @@ check('calendar tooltip', t.display === 'block' && t.text.includes('—'), t.tex
 await ev(`window.__hover('cumulativeChart', 0.5, 0.5)`);
 await new Promise((r) => setTimeout(r, 80));
 t = await tip();
-check('cumulative tooltip', t.display === 'block' && t.text.includes('total'), t.text);
+check('cumulative tooltip', t.display === 'block' && t.text.includes('practice') && t.text.includes('notes'), t.text);
 
 await ev(`window.__hover('histogramChart', 0.1, 0.5)`);
 await new Promise((r) => setTimeout(r, 80));

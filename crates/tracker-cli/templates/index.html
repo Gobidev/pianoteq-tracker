@@ -597,7 +597,8 @@
             const diff = (h.practice_time || 0) - h.prev_time;
             const pct = h.prev_time > 0 ? Math.round((diff / h.prev_time) * 100) : (diff > 0 ? 100 : 0);
             delta.classList.add(diff > 0 ? 'up' : diff < 0 ? 'down' : 'flat');
-            delta.innerText = (diff > 0 ? '+' : '') + fmtDuration(diff) + ' vs previous' + (pct ? ' (' + pct + '%)' : '');
+            const sign = diff > 0 ? '+' : diff < 0 ? '-' : '';
+            delta.innerText = sign + fmtDuration(Math.abs(diff)) + ' vs previous' + (pct ? ' (' + pct + '%)' : '');
         } else {
             delta.innerText = '';
         }
