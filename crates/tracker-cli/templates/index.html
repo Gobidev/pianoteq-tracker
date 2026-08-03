@@ -831,6 +831,12 @@
     const calOverlay = document.createElement('canvas');
     calOverlay.className = 'cal-overlay';
     calOverlayHost.appendChild(calOverlay);
+    function loadCalCells() {
+        calCells = (typeof window.pianoteq !== 'undefined' && window.pianoteq.ready)
+            ? JSON.parse(window.pianoteq.calendar_cells())
+            : [];
+    }
+    let calCells = [];
     function syncCalOverlay() {
         const cal = document.getElementById('calendarChart');
         const dpr = window.devicePixelRatio || 1;
@@ -838,6 +844,7 @@
         calOverlay.height = Math.round(cal.clientHeight * dpr);
         calOverlay.style.width = cal.clientWidth + 'px';
         calOverlay.style.height = cal.clientHeight + 'px';
+        loadCalCells();
     }
     syncCalOverlay();
     window.addEventListener('resize', syncCalOverlay);
@@ -861,14 +868,17 @@
     }
     function drawCalRegion(a, b) {
         const ctx = calOverlayCtx();
-        const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
-        const w = Math.max(a.x + a.w, b.x + b.w) - x;
-        const h = Math.max(a.y + a.h, b.y + b.h) - y;
+        const lo = a.d < b.d ? a.d : b.d;
+        const hi = a.d < b.d ? b.d : a.d;
+        // Paint exactly the cells whose dates fall between the start and end
+        // date (the range actually used by the filter), regardless of how the
+        // pointer moved vertically.
         ctx.fillStyle = 'rgba(124, 156, 247, 0.45)';
-        ctx.fillRect(x, y, w, h);
-        ctx.strokeStyle = 'rgba(124, 156, 247, 0.9)';
-        ctx.lineWidth = 1.5;
-        ctx.strokeRect(x + 0.75, y + 0.75, w - 1.5, h - 1.5);
+        for (const cell of calCells) {
+            if (cell.d >= lo && cell.d <= hi) {
+                ctx.fillRect(cell.x + 1, cell.y + 1, cell.w - 2, cell.h - 2);
+            }
+        }
     }
     const calChart = document.getElementById('calendarChart');
     calChart.addEventListener('mousemove', function (e) {
@@ -978,6 +988,7 @@
         set_key_filter: () => {}, set_key_filter_name: () => {}, clear_filter: () => {},
         current_key: () => '', current_piano_mode: () => 'hits',
         calendar_date_at: () => '', weekly_date_at: () => '', calendar_cell_rect: () => '',
+        calendar_cells: () => '[]',
         resize: () => {}, set_focus: () => {},
     };
     applyTheme(document.documentElement.dataset.theme === 'dark');
@@ -1001,6 +1012,7 @@
         calendar_date_at: (x, y) => calendar_date_at(x, y),
         weekly_date_at: (x, y) => weekly_date_at(x, y),
         calendar_cell_rect: (x, y) => calendar_cell_rect(x, y),
+        calendar_cells: () => calendar_cells(),
         metrics: () => metrics(),
         hero: () => hero(),
         set_key_filter: (m) => set_key_filter(m),
@@ -1014,6 +1026,7 @@
     init(JSON.stringify(DATA));
     window.pianoteq.set_theme(document.documentElement.dataset.theme === 'dark');
     refresh();
+    syncCalOverlay(); // load calendar cell geometry now that wasm is ready
 
     // Detail views: a chart card can be expanded to fill the tab (not the
     // whole screen); while focused, the cumulative charts switch from weekly

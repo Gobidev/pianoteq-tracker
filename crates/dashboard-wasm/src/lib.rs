@@ -480,6 +480,33 @@ pub fn calendar_cell_rect(x: f64, y: f64) -> String {
     result
 }
 
+/// JSON array of every visible calendar cell: `[{"d":"iso","x":..,"y":..,
+/// "w":..,"h":..}, …]` in column-major order. Drives the JS drag-to-select
+/// highlight, which paints exactly the cells whose dates fall in the range.
+#[wasm_bindgen]
+pub fn calendar_cells() -> String {
+    let mut result = String::new();
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            let daily = app.dataset.borrow().calendar_minutes();
+            for (id, _canvas, ctx) in &app.canvases {
+                if id == "calendarChart" {
+                    let (w, h) = ctx.size();
+                    let cells_json: Vec<_> = charts::calendar::cells(w, h, &daily)
+                        .iter()
+                        .map(|(d, x, y, cw, ch)| {
+                            serde_json::json!({ "d": d, "x": x, "y": y, "w": cw, "h": ch })
+                        })
+                        .collect();
+                    result = serde_json::to_string(&cells_json).unwrap_or_default();
+                    break;
+                }
+            }
+        }
+    });
+    result
+}
+
 /// ISO week-start string under the x position `x` in the weekly chart, or
 /// empty string. Used by the JS brush handler to select a week range.
 #[wasm_bindgen]

@@ -234,6 +234,40 @@ check('calendar brush filters charts', brushTime > 0 && brushTime < 357417, 'min
 await ev(`document.getElementById('btn-all').click()`);
 await new Promise((r) => setTimeout(r, 200));
 
+// 9b1. Drag highlight matches the filtered range: every cell whose date falls
+//      between the brush start/end is highlighted (full columns), even when
+//      the pointer only sweeps a short vertical span.
+// 9b1. Drag highlight matches the filtered range: every cell whose date falls
+//      between the brush start/end is highlighted (full columns), even when
+//      the pointer only sweeps a short vertical span.
+const calHi = JSON.parse(
+  await ev(`(() => {
+  const cells = JSON.parse(window.pianoteq.calendar_cells());
+  const c = document.getElementById('calendarChart');
+  const r = c.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const a = cells[40], b = cells[70];
+  const getPix = (x, y) => document.querySelector('.cal-overlay')
+    .getContext('2d').getImageData(Math.round(x * dpr), Math.round(y * dpr), 1, 1).data[3];
+  c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + a.x + a.w / 2, clientY: r.top + a.y + a.h / 2, bubbles: true }));
+  c.dispatchEvent(new PointerEvent('pointermove', { clientX: r.left + b.x + b.w / 2, clientY: r.top + b.y + b.h / 2, bubbles: true }));
+  const lo = a.d < b.d ? a.d : b.d, hi = a.d < b.d ? b.d : a.d;
+  const missed = [], extra = [];
+  for (const cell of cells) {
+    const px = getPix(cell.x + cell.w / 2, cell.y + cell.h / 2);
+    const inRange = cell.d >= lo && cell.d <= hi;
+    if (inRange && px === 0) missed.push(cell.d);
+    if (!inRange && px > 0) extra.push(cell.d);
+  }
+  window.dispatchEvent(new PointerEvent('pointerup', { bubbles: true }));
+  return JSON.stringify({ lo, hi, inRange: cells.filter((x) => x.d >= lo && x.d <= hi).length, missed, extra });
+})()`),
+);
+check(
+  'drag highlight covers every cell between dates',
+  calHi.missed.length === 0 && calHi.extra.length === 0,
+  `lo=${calHi.lo} hi=${calHi.hi} inRange=${calHi.inRange} missed=${calHi.missed.length} extra=${calHi.extra.length}`,
+);
 // 9b2. Calendar hover affordance: hovering a square lights the overlay.
 await ev(`(() => {
   const c = document.getElementById('calendarChart');

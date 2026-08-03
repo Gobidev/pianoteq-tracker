@@ -90,6 +90,33 @@ pub fn cell_rect(
     ))
 }
 
+/// Rect + ISO date for every visible cell in the 365-day grid, in column-major
+/// order. Feeds the JS drag-to-select overlay, which highlights exactly the
+/// cells whose dates fall between the brushed start and end dates.
+pub fn cells(w: f64, h: f64, days: &[(String, f64)]) -> Vec<(String, f64, f64, f64, f64)> {
+    let Some(g) = geometry(w, h, days) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(365);
+    for c in 0..g.cols as i64 {
+        let week_start = g.start_monday + Duration::days(7 * c);
+        for r in 0..7i64 {
+            let date = week_start + Duration::days(r);
+            if date < g.start || date > g.end {
+                continue;
+            }
+            out.push((
+                date.format("%Y-%m-%d").to_string(),
+                g.x0 + c as f64 * g.cell,
+                g.y0 + r as f64 * g.cell,
+                g.cell,
+                g.cell,
+            ));
+        }
+    }
+    out
+}
+
 /// Tooltip for the cell under `(x, y)`: date + practice minutes.
 pub fn hit_test(w: f64, h: f64, days: &[(String, f64)], x: f64, y: f64) -> Option<String> {
     let g = geometry(w, h, days)?;
