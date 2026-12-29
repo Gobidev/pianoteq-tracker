@@ -9,7 +9,7 @@ OUT        ?= index.html
 # CARGO_TARGET_DIR defaults to ./target unless set in the environment.
 TARGET_DIR := $(if $(CARGO_TARGET_DIR),$(CARGO_TARGET_DIR),target)
 
-.PHONY: all wasm index clean test-cdp
+.PHONY: all wasm index clean test-cdp aur-srcinfo
 
 all: index
 
@@ -35,3 +35,6 @@ index: wasm
 
 clean:
 	rm -rf $(WASM_DIR)
+
+aur-srcinfo:
+	cd packaging/aur && makepkg --printsrcinfo > .SRCINFO

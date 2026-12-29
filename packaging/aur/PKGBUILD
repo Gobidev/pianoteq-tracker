@@ -1,0 +1,88 @@
+# Maintainer: Adrian Groh <adrian[dot]groh[at]t[dash]online[dot]de>
+
+pkgname=pianoteq-tracker-git
+pkgver=2.0.r5.ged4e504
+pkgrel=1
+pkgdesc="Interactive dashboard for Pianoteq MIDI practice archives"
+arch=('x86_64')
+url="https://github.com/Gobidev/pianoteq-tracker"
+license=('Unlicense')
+depends=('gcc-libs' 'glibc')
+makedepends=('rust' 'rust-wasm' 'wasm-bindgen')
+provides=('pianoteq-tracker')
+conflicts=('pianoteq-tracker')
+source=("pianoteq-tracker::git+${url}.git"
+        "pianoteq-tracker-watch.service")
+sha256sums=('SKIP'
+            'c572913054ab83a24b239cf45a4666d249c28b08348ad62dfd6aa68ae932184e')
+
+pkgver() {
+    cd "$srcdir/pianoteq-tracker"
+    if git describe --long --tags --abbrev=7 >/dev/null 2>&1; then
+        git describe --long --tags --abbrev=7 |
+            sed 's/^v//; s/\([^-]*-g\)/r\1/; s/-/./g'
+    else
+        printf 'r%s.g%s' \
+            "$(git rev-list --count HEAD)" \
+            "$(git rev-parse --short=7 HEAD)"
+    fi
+}
+
+build() {
+    cd "$srcdir/pianoteq-tracker"
+    export CARGO_TARGET_DIR="$srcdir/target"
+
+    # The wasm-bindgen CLI must match the version pinned in Cargo.lock (the
+    # crate pins an exact version in crates/dashboard-wasm/Cargo.toml). Use the
+    # distro CLI when it matches; otherwise build the pinned CLI from crates.io.
+    local wb_required wb_bin
+    wb_required=$(sed -n '/^name = "wasm-bindgen"$/{n;s/^version = "\(.*\)"$/\1/p;q}' Cargo.lock)
+    wb_bin=$(command -v wasm-bindgen || true)
+    if [[ -z "$wb_bin" || "$("$wb_bin" --version | awk '{print $2}')" != "$wb_required" ]]; then
+        echo "System wasm-bindgen CLI does not match required $wb_required; building wasm-bindgen-cli..."
+        CARGO_TARGET_DIR="$srcdir/wasm-bindgen-target" \
+            cargo install --locked --version "$wb_required" \
+            --root "$srcdir/wasm-bindgen-cli" wasm-bindgen-cli
+        wb_bin="$srcdir/wasm-bindgen-cli/bin/wasm-bindgen"
+    fi
+
+    # Wasm dashboard first, then generate the JS glue.
+    cargo build --release --locked --target wasm32-unknown-unknown -p dashboard-wasm
+    "$wb_bin" --target web --no-typescript \
+        --out-dir "$srcdir/wasm" \
+        "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/dashboard_wasm.wasm"
+
+    cargo build --release --locked -p tracker-cli
+}
+
+check() {
+    cd "$srcdir/pianoteq-tracker"
+    export CARGO_TARGET_DIR="$srcdir/target"
+    cargo test --release --locked --workspace
+}
+
+package() {
+    cd "$srcdir/pianoteq-tracker"
+
+    # Keep the real binary out of /usr/bin so the wrapper can set the
+    # system-wide wasm directory; users still run `pianoteq-tracker`.
+    install -Dm755 "$srcdir/target/release/pianoteq_tracker" \
+        "$pkgdir/usr/lib/pianoteq-tracker/pianoteq_tracker"
+    install -Dm644 "$srcdir/wasm/dashboard_wasm.js" \
+        "$pkgdir/usr/share/pianoteq-tracker/wasm/dashboard_wasm.js"
+    install -Dm644 "$srcdir/wasm/dashboard_wasm_bg.wasm" \
+        "$pkgdir/usr/share/pianoteq-tracker/wasm/dashboard_wasm_bg.wasm"
+    install -Dm644 LICENSE \
+        "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+    install -Dm644 "$srcdir/pianoteq-tracker-watch.service" \
+        "$pkgdir/usr/lib/systemd/user/pianoteq-tracker-watch.service"
+
+    install -d "$pkgdir/usr/bin"
+    cat > "$pkgdir/usr/bin/pianoteq-tracker" <<'EOF'
+#!/bin/sh
+export PIANOTEQ_WASM_DIR="${PIANOTEQ_WASM_DIR:-/usr/share/pianoteq-tracker/wasm}"
+exec /usr/lib/pianoteq-tracker/pianoteq_tracker "$@"
+EOF
+    chmod 755 "$pkgdir/usr/bin/pianoteq-tracker"
+}

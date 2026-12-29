@@ -1,0 +1,13 @@
+[Unit]
+Description=Pianoteq practice tracker (watch mode with live dashboard)
+Documentation=https://github.com/Gobidev/pianoteq-tracker
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/pianoteq-tracker --watch --serve --input %h/.local/share/Modartt/Pianoteq/Archive --output %C/pianoteq-tracker/index.html
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

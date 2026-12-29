@@ -1,0 +1,20 @@
+pkgbase = pianoteq-tracker-git
+	pkgdesc = Interactive dashboard for Pianoteq MIDI practice archives
+	pkgver = 2.0.r5.ged4e504
+	pkgrel = 1
+	url = https://github.com/Gobidev/pianoteq-tracker
+	arch = x86_64
+	license = Unlicense
+	makedepends = rust
+	makedepends = rust-wasm
+	makedepends = wasm-bindgen
+	depends = gcc-libs
+	depends = glibc
+	provides = pianoteq-tracker
+	conflicts = pianoteq-tracker
+	source = pianoteq-tracker::git+https://github.com/Gobidev/pianoteq-tracker.git
+	source = pianoteq-tracker-watch.service
+	sha256sums = SKIP
+	sha256sums = c572913054ab83a24b239cf45a4666d249c28b08348ad62dfd6aa68ae932184e
+
+pkgname = pianoteq-tracker-git
