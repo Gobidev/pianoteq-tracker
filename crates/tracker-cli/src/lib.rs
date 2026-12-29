@@ -64,12 +64,43 @@ pub struct Args {
         requires = "watch"
     )]
     pub serve: Option<String>,
+
+    /// Path to the persistent parse cache file. Defaults to
+    /// `$XDG_CACHE_HOME/pianoteq-tracker/parse-cache.json` (or
+    /// `~/.cache/pianoteq-tracker/parse-cache.json`).
+    #[arg(long, value_name = "PATH", env = "PIANOTEQ_CACHE_FILE")]
+    pub cache_file: Option<PathBuf>,
+
+    /// Disable the persistent parse cache.
+    #[arg(long)]
+    pub no_cache: bool,
 }
 
 fn default_jobs() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(4)
+}
+
+/// Default cache location following XDG conventions, if a home/cache dir is set.
+fn default_cache_path() -> Option<PathBuf> {
+    if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+        if !xdg.is_empty() {
+            return Some(PathBuf::from(xdg).join("pianoteq-tracker/parse-cache.json"));
+        }
+    }
+    let home = std::env::var_os("HOME")?;
+    if home.is_empty() {
+        return None;
+    }
+    Some(PathBuf::from(home).join(".cache/pianoteq-tracker/parse-cache.json"))
+}
+
+fn resolve_cache_path(args: &Args) -> Option<PathBuf> {
+    if args.no_cache {
+        return None;
+    }
+    args.cache_file.clone().or_else(default_cache_path)
 }
 
 /// Configure process-wide logging based on the verbosity level.
@@ -92,7 +123,8 @@ pub fn run(args: &Args) -> Result<()> {
 
     // The wasm glue + base64 are constant across regenerations — load once.
     let wasm = load_wasm(&args.wasm_dir);
-    let mut store = FileStore::scan(&args.input, args.jobs);
+    let cache_path = resolve_cache_path(args);
+    let mut store = FileStore::scan_with_cache(&args.input, args.jobs, cache_path.as_deref());
 
     if store.is_empty() {
         if args.watch {

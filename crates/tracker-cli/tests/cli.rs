@@ -89,6 +89,8 @@ fn generates_html_from_fixture_tree() {
         wasm_dir: dir.join("no-wasm-here"),
         watch: false,
         serve: None,
+        cache_file: None,
+        no_cache: true,
     };
     run(&args).unwrap();
 
@@ -145,6 +147,8 @@ fn errors_when_no_midi_files() {
         wasm_dir: dir.join("no-wasm-here"),
         watch: false,
         serve: None,
+        cache_file: None,
+        no_cache: true,
     };
     assert!(run(&args).is_err());
     std::fs::remove_dir_all(&dir).ok();
@@ -212,6 +216,130 @@ fn store_reconciles_incrementally() {
         3
     );
     assert!(!store.reconcile(&input, 2).unwrap());
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn persistent_parse_cache_reuses_unchanged_files() {
+    use tracker_cli::store::FileStore;
+
+    let dir = unique_dir("cache");
+    let input = dir.join("archive");
+    let cache_file = dir.join("cache").join("parse-cache.json");
+    std::fs::create_dir_all(&input).unwrap();
+
+    let name = "2026-04-02 1000 (Thursday) 2 notes, 60 seconds.mid";
+    let path = input.join(name);
+    let original = midi_file(&[note_on(60, 100), note_on(60, 50)]);
+    std::fs::write(&path, &original).unwrap();
+
+    let first = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(first.parsed_count(), 1);
+    assert_eq!(first.records().len(), 1);
+    assert!(cache_file.exists());
+
+    // Replace the body with same-length garbage while preserving mtime: the
+    // cache entry still matches, so the parse result is reused without reading.
+    let mtime = std::fs::metadata(&path).unwrap().modified().unwrap();
+    std::fs::write(&path, vec![0u8; original.len()]).unwrap();
+    let file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
+    file.set_modified(mtime).unwrap();
+
+    let second = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(second.parsed_count(), 1);
+    assert_eq!(second.records()[0].notes, 2);
+
+    // Without the cache the corrupted MIDI is not parsed.
+    let uncached = FileStore::scan_with_cache(&input, 2, None);
+    assert_eq!(uncached.parsed_count(), 0);
+
+    // A corrupt cache file is ignored (and subsequently rewritten).
+    std::fs::write(&cache_file, b"not json").unwrap();
+    let recovered = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(recovered.records().len(), 0);
+    let text = std::fs::read_to_string(&cache_file).unwrap();
+    assert!(text.starts_with('{'));
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn persistent_cache_prunes_removed_files_and_handles_version_mismatch() {
+    use tracker_cli::store::FileStore;
+
+    let dir = unique_dir("cache-prune");
+    let input = dir.join("archive");
+    let cache_file = dir.join("parse-cache.json");
+    std::fs::create_dir_all(&input).unwrap();
+
+    let keep = "2026-04-02 1000 (Thursday) 1 notes, 60 seconds.mid";
+    let removed = "2026-04-03 1000 (Friday) 1 notes, 60 seconds.mid";
+    write_midi(&input, keep, &[note_on(60, 100)]);
+    write_midi(&input, removed, &[note_on(72, 100)]);
+
+    let first = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(first.records().len(), 2);
+    let cache: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&cache_file).unwrap()).unwrap();
+    assert_eq!(cache["entries"].as_object().unwrap().len(), 2);
+
+    // Removing an archive file prunes its entry from the persistent cache.
+    std::fs::remove_file(input.join(removed)).unwrap();
+    let second = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(second.records().len(), 1);
+    let cache: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&cache_file).unwrap()).unwrap();
+    assert_eq!(cache["entries"].as_object().unwrap().len(), 1);
+
+    // An unsupported cache version is ignored, re-parsed, and rewritten.
+    let mut stale = cache;
+    stale["version"] = serde_json::json!(99);
+    std::fs::write(&cache_file, serde_json::to_vec(&stale).unwrap()).unwrap();
+    let third = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(third.records().len(), 1);
+    let rewritten: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&cache_file).unwrap()).unwrap();
+    assert_eq!(rewritten["version"], 2);
+    assert_eq!(rewritten["entries"].as_object().unwrap().len(), 1);
+
+    // Removing all files prunes the cache to an empty entry map.
+    std::fs::remove_file(input.join(keep)).unwrap();
+    let empty = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(empty.records().len(), 0);
+    let pruned: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&cache_file).unwrap()).unwrap();
+    assert_eq!(pruned["entries"].as_object().unwrap().len(), 0);
+
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+#[cfg(unix)]
+#[test]
+fn persistent_cache_skips_non_utf8_paths_without_failing() {
+    use std::os::unix::ffi::OsStringExt;
+    use tracker_cli::store::FileStore;
+
+    let dir = unique_dir("cache-nonutf8");
+    let input = dir.join("archive");
+    let cache_file = dir.join("parse-cache.json");
+    let weird = input.join(std::ffi::OsString::from_vec(vec![b'a', 0xff]));
+    std::fs::create_dir_all(&weird).unwrap();
+    write_midi(
+        &weird,
+        "2026-04-04 1000 (Saturday) 1 notes, 60 seconds.mid",
+        &[note_on(60, 100)],
+    );
+
+    let first = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(first.parsed_count(), 1);
+    assert!(cache_file.exists());
+    let cache: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&cache_file).unwrap()).unwrap();
+    assert_eq!(cache["entries"].as_object().unwrap().len(), 0);
+
+    let second = FileStore::scan_with_cache(&input, 2, Some(&cache_file));
+    assert_eq!(second.parsed_count(), 1);
 
     std::fs::remove_dir_all(&dir).ok();
 }

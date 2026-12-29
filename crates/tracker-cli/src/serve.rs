@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use anyhow::{Context, Result};
 
 struct Page {
-    html: String,
+    html: Arc<String>,
     version: String,
 }
 
@@ -50,7 +50,7 @@ impl LiveReload {
                 .unwrap_or(0),
             seq: AtomicU64::new(0),
             page: Mutex::new(Page {
-                html: String::new(),
+                html: Arc::new(String::new()),
                 version: String::new(),
             }),
         });
@@ -90,16 +90,25 @@ impl LiveReload {
     pub fn publish(&self, version: &str, html: &str) {
         if let Ok(mut page) = self.state.page.lock() {
             page.version = version.to_string();
-            page.html = html.to_string();
+            page.html = Arc::new(html.to_string());
         }
     }
 }
 
 impl State {
-    fn snapshot(&self) -> (String, String) {
+    /// Cheap snapshot of the current HTML (shares the buffer instead of copying).
+    fn html(&self) -> Arc<String> {
         match self.page.lock() {
-            Ok(page) => (page.html.clone(), page.version.clone()),
-            Err(_) => (String::new(), String::new()),
+            Ok(page) => Arc::clone(&page.html),
+            Err(_) => Arc::new(String::new()),
+        }
+    }
+
+    /// Current generation string; does not copy the dashboard HTML.
+    fn version(&self) -> String {
+        match self.page.lock() {
+            Ok(page) => page.version.clone(),
+            Err(_) => String::new(),
         }
     }
 }
@@ -132,26 +141,27 @@ fn handle_connection(mut stream: TcpStream, state: &State) {
 
     let (status, content_type, body) = match (method, path) {
         ("GET" | "HEAD", "/") | ("GET" | "HEAD", "/index.html") => {
-            let (html, _) = state.snapshot();
+            let html = state.html();
             if html.is_empty() {
                 (
                     "503 Service Unavailable",
                     "text/plain; charset=utf-8",
-                    "dashboard not generated yet".to_string(),
+                    Arc::new("dashboard not generated yet".to_string()),
                 )
             } else {
                 ("200 OK", "text/html; charset=utf-8", html)
             }
         }
-        ("GET" | "HEAD", "/version") => {
-            let (_, version) = state.snapshot();
-            ("200 OK", "text/plain; charset=utf-8", version)
-        }
-        ("OPTIONS", _) => ("204 No Content", "text/plain", String::new()),
+        ("GET" | "HEAD", "/version") => (
+            "200 OK",
+            "text/plain; charset=utf-8",
+            Arc::new(state.version()),
+        ),
+        ("OPTIONS", _) => ("204 No Content", "text/plain", Arc::new(String::new())),
         _ => (
             "404 Not Found",
             "text/plain; charset=utf-8",
-            "not found".to_string(),
+            Arc::new("not found".to_string()),
         ),
     };
 

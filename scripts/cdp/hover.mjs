@@ -28,10 +28,19 @@ const tip = async () =>
     })`),
   );
 
-// 1. Piano key tooltip shows content above the cursor.
+// 1. Piano key tooltip shows content above the cursor. Pick a played key
+//    dynamically so the suite works with any archive.
+const hoverMidi = Number(
+  await ev(`(() => {
+    const totals = Array.from({ length: 88 }, (_, i) =>
+      window.DATA.records.reduce((s, r) => s + (r.hits[i] || 0), 0));
+    const idx = totals.findIndex((v) => v > 0);
+    return idx < 0 ? 60 : 21 + idx;
+  })()`),
+);
 const piano = JSON.parse(
   await ev(`(() => {
-    const key = document.getElementById('key-60');
+    const key = document.getElementById('key-${hoverMidi}');
     const r = key.getBoundingClientRect();
     const cx = r.left + 5, cy = r.top + 5;
     key.dispatchEvent(new MouseEvent('mouseenter', { clientX: cx, clientY: cy, bubbles: true }));
@@ -54,12 +63,12 @@ check('piano tooltip above cursor', piano.tipBottom < piano.clientY, JSON.string
 await ev(`window.__hover('weeklyChart', 0.5, 0.5)`);
 await new Promise((r) => setTimeout(r, 80));
 let t = await tip();
-check('weekly tooltip', t.display === 'block' && t.text.includes('2026-'), t.text);
+check('weekly tooltip', t.display === 'block' && /\d{4}-\d{2}-\d{2}/.test(t.text), t.text);
 
 await ev(`window.__hover('monthlyChart', 0.3, 0.5)`);
 await new Promise((r) => setTimeout(r, 80));
 t = await tip();
-check('monthly tooltip', t.display === 'block' && t.text.includes('2026-'), t.text);
+check('monthly tooltip', t.display === 'block' && /\d{4}-\d{2}/.test(t.text), t.text);
 
 // 3. Punchcard: busy cell shows, margin hides.
 await ev(`window.__hover('punchcardChart', (11.5) / 24, (4.5) / 7)`);
@@ -126,6 +135,6 @@ check('hero sparkline tooltip', t.display === 'block' && /\d{4}-\d{2}-\d{2}/.tes
 // 6. No uncaught console exceptions.
 check('no console errors', logs.length === 0, logs.slice(0, 3).join('; '));
 
-close();
+await close();
 console.log(failures.length ? `\n${failures.length} FAILED` : '\nAll checks passed');
 process.exit(failures.length ? 1 : 0);

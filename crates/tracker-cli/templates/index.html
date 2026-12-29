@@ -52,7 +52,7 @@
     }
     .app { max-width: 1360px; margin: 0 auto; padding: 0 20px 56px; }
 
-    button, input { font-family: inherit; font-size: 0.875rem; }
+    button, input, select { font-family: inherit; font-size: 0.875rem; }
     :focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: 4px; }
 
     /* ---------- Top bar ---------- */
@@ -98,7 +98,7 @@
     .chip:hover { color: var(--text); border-color: var(--muted); }
     .chip.active { color: #fff; background: var(--primary); border-color: var(--primary); }
     .range-picker { display: inline-flex; align-items: center; gap: 6px; position: relative; }
-    input[type="date"] {
+    input[type="date"], select {
         border: 1px solid var(--border); border-radius: 8px; padding: 6px 8px;
         background: var(--card); color: var(--text);
     }
@@ -175,6 +175,22 @@
         border-radius: 6px; cursor: pointer; padding: 2px 8px; font-size: 0.85rem; line-height: 1.2;
     }
     .fs-btn:hover { color: var(--text); border-color: var(--text); }
+    .cal-controls { display: inline-flex; align-items: center; gap: 8px; }
+    .insights-card { margin-top: 0; }
+    .insights {
+        display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+        gap: 10px; list-style: none; margin: 0; padding: 0;
+    }
+    .insight {
+        border: 1px solid var(--border); border-radius: 10px;
+        background: var(--bg-alt); padding: 10px 12px;
+    }
+    .insight-title {
+        font-size: 0.7rem; color: var(--muted); text-transform: uppercase;
+        letter-spacing: 0.05em; font-weight: 700;
+    }
+    .insight-text { margin-top: 3px; line-height: 1.4; }
+    .insight-empty { color: var(--muted); }
     .card.fs-open {
         position: fixed; inset: 0; z-index: 900; margin: 0; border: none; border-radius: 0;
         background: var(--bg); display: flex; flex-direction: column; overflow: auto;
@@ -308,7 +324,7 @@
                 <div class="hero-sub" id="hero-sub">&mdash;</div>
                 <div class="hero-delta flat" id="hero-delta"></div>
             </div>
-            <div class="hero-chart"><canvas id="heroSpark"></canvas></div>
+            <div class="hero-chart"><canvas id="heroSpark" role="img" aria-label="Weekly practice time sparkline"></canvas></div>
             <div class="metrics">
                 <div class="metric">
                     <div class="metric-value green" id="val-pure-time">&mdash;</div>
@@ -346,6 +362,16 @@
         </div>
     </section>
 
+    <section id="insights" class="section">
+        <div class="card insights-card">
+            <div class="card-head">
+                <h5>Insights</h5>
+                <span class="card-sub">for the selected range &amp; key filter</span>
+            </div>
+            <ul id="insight-list" class="insights" aria-live="polite"></ul>
+        </div>
+    </section>
+
     <section id="keys" class="section">
         <div class="card">
             <div class="card-head">
@@ -367,7 +393,7 @@
                     <span class="card-sub">per week &middot; per day when fullscreen</span>
                     <button class="fs-btn" data-fs="cumulativeChart" title="Fullscreen">&#x26F6;</button>
                 </div>
-                <canvas id="cumulativeChart" class="chart"></canvas>
+                <canvas id="cumulativeChart" class="chart" role="img" aria-label="Cumulative practice time and notes"></canvas>
             </div>
             <div class="card">
                 <div class="card-head">
@@ -375,7 +401,7 @@
                     <span class="card-sub">top 8 keys &middot; per week &middot; per day when fullscreen</span>
                     <button class="fs-btn" data-fs="keyCumulativeChart" title="Fullscreen">&#x26F6;</button>
                 </div>
-                <canvas id="keyCumulativeChart" class="chart"></canvas>
+                <canvas id="keyCumulativeChart" class="chart" role="img" aria-label="Cumulative practice per piano key"></canvas>
             </div>
         </div>
     </section>
@@ -384,11 +410,14 @@
         <div class="card">
             <div class="card-head">
                 <h5>Practice time per day</h5>
-                <span class="card-sub">1-year view &middot; click to focus &middot; drag to select</span>
-                <button class="fs-btn" data-fs="calendarChart" title="Fullscreen">&#x26F6;</button>
+                <span class="card-sub">click to focus &middot; drag to select</span>
+                <div class="cal-controls">
+                    <select id="calendar-year" aria-label="Calendar range"></select>
+                    <button class="fs-btn" data-fs="calendarChart" title="Fullscreen">&#x26F6;</button>
+                </div>
             </div>
             <div class="scrollable-x">
-                <canvas id="calendarChart" class="chart-scroll"></canvas>
+                <canvas id="calendarChart" class="chart-scroll" role="img" aria-label="Practice time per day calendar heatmap"></canvas>
             </div>
         </div>
     </section>
@@ -397,11 +426,11 @@
         <div class="grid grid-2">
             <div class="card">
                 <div class="card-head"><h5>Time of day</h5></div>
-                <canvas id="timeOfDayChart" class="chart"></canvas>
+                <canvas id="timeOfDayChart" class="chart" role="img" aria-label="Practice time by hour of day"></canvas>
             </div>
             <div class="card">
                 <div class="card-head"><h5>Day of week</h5></div>
-                <canvas id="dayOfWeekChart" class="chart chart-sm"></canvas>
+                <canvas id="dayOfWeekChart" class="chart chart-sm" role="img" aria-label="Practice time by day of week"></canvas>
             </div>
         </div>
         <div class="card">
@@ -410,7 +439,7 @@
                 <span class="card-sub">time of day &times; day of week</span>
                 <button class="fs-btn" data-fs="punchcardChart" title="Fullscreen">&#x26F6;</button>
             </div>
-            <canvas id="punchcardChart" class="chart"></canvas>
+            <canvas id="punchcardChart" class="chart" role="img" aria-label="Practice time by day of week and hour"></canvas>
         </div>
     </section>
 
@@ -422,21 +451,21 @@
                     <span class="card-sub">with 7-day rolling average</span>
                     <button class="fs-btn" data-fs="weeklyChart" title="Fullscreen">&#x26F6;</button>
                 </div>
-                <canvas id="weeklyChart" class="chart"></canvas>
+                <canvas id="weeklyChart" class="chart" role="img" aria-label="Weekly practice time trend with rolling average"></canvas>
             </div>
             <div class="card">
                 <div class="card-head"><h5>Monthly practice</h5></div>
-                <canvas id="monthlyChart" class="chart"></canvas>
+                <canvas id="monthlyChart" class="chart" role="img" aria-label="Monthly practice time"></canvas>
             </div>
         </div>
         <div class="grid grid-2">
             <div class="card">
                 <div class="card-head"><h5>Top 10 notes</h5></div>
-                <canvas id="topNotesChart" class="chart chart-sm"></canvas>
+                <canvas id="topNotesChart" class="chart chart-sm" role="img" aria-label="Top ten most played notes"></canvas>
             </div>
             <div class="card">
                 <div class="card-head"><h5>Session length</h5></div>
-                <canvas id="histogramChart" class="chart chart-sm"></canvas>
+                <canvas id="histogramChart" class="chart chart-sm" role="img" aria-label="Session length distribution"></canvas>
             </div>
         </div>
     </section>
@@ -448,7 +477,7 @@
                 <span class="card-sub">hits per week for all 88 keys</span>
                 <button class="fs-btn" data-fs="keyTrendChart" title="Fullscreen">&#x26F6;</button>
             </div>
-            <canvas id="keyTrendChart" class="chart chart-tall"></canvas>
+            <canvas id="keyTrendChart" class="chart chart-tall" role="img" aria-label="Key usage over time heatmap"></canvas>
         </div>
     </section>
 
@@ -461,6 +490,31 @@
     {% endif %}
     const DATA = {{ data_json|safe }};
     window.DATA = DATA;
+
+    // Populate calendar view options: default rolling 365 days + full archive years.
+    function populateCalendarYears() {
+        const sel = document.getElementById('calendar-year');
+        if (!sel) return;
+        const years = [...new Set(DATA.records.map(r => Number(r.d.slice(0, 4))).filter(Number.isFinite))]
+            .sort((a, b) => a - b);
+        sel.innerHTML = '<option value="">Last 12 months</option>';
+        for (const y of years) {
+            const opt = document.createElement('option');
+            opt.value = String(y);
+            opt.textContent = String(y);
+            sel.appendChild(opt);
+        }
+    }
+    populateCalendarYears();
+    document.getElementById('calendar-year').addEventListener('change', function () {
+        try {
+            if (this.value) sessionStorage.setItem('pianoteq-calendar-year', this.value);
+            else sessionStorage.removeItem('pianoteq-calendar-year');
+        } catch (e) {}
+        if (window.pianoteq.ready) {
+            window.pianoteq.set_calendar_year(this.value);
+        }
+    });
 
     function fmtDuration(seconds) {
         if (seconds <= 0) return '0m';
@@ -504,8 +558,11 @@
             const start = document.getElementById('custom-start').value;
             const end = document.getElementById('custom-end').value;
             const active = document.querySelector('#timeframe-group .btn.active');
+            const preset = document.querySelector('#preset-chips .chip.active');
             sessionStorage.setItem('pianoteq-range', JSON.stringify({
-                start, end, tf: active ? active.id.replace('btn-', '') : null,
+                start, end,
+                tf: active ? active.id.replace('btn-', '') : null,
+                preset: preset ? Number(preset.dataset.days) : null,
             }));
         } catch (e) {}
     }
@@ -520,7 +577,9 @@
                 document.getElementById('custom-start').value = st.start;
                 document.getElementById('custom-end').value = st.end;
                 document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.remove('active'));
-                document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
+                document.querySelectorAll('#preset-chips .chip').forEach(c => {
+                    c.classList.toggle('active', st.preset != null && Number(c.dataset.days) === st.preset);
+                });
             } else if (st.tf && document.getElementById('btn-' + st.tf)) {
                 document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.toggle('active', b.id === 'btn-' + st.tf));
                 document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
@@ -561,21 +620,47 @@
         refresh();
     }
 
-    // Shift the active custom range (or today) by its own inclusive length.
+    // Shift the active range left/right. Custom/preset ranges move by their
+    // own inclusive length; quick timeframes move by a day/week/month.
     function shiftRange(dir) {
-        const s = document.getElementById('custom-start').value;
-        const e = document.getElementById('custom-end').value;
-        const spanMs = (new Date(e + 'T00:00:00Z').getTime() - new Date(s + 'T00:00:00Z').getTime()) || 0;
-        if (s && e) {
-            const step = spanMs + 86400000;
-            const ns = new Date(new Date(s + 'T00:00:00Z').getTime() + dir * step);
-            const ne = new Date(new Date(e + 'T00:00:00Z').getTime() + dir * step);
-            document.getElementById('custom-start').value = ns.toISOString().split('T')[0];
-            document.getElementById('custom-end').value = ne.toISOString().split('T')[0];
-            applyRangeInputs();
-            return;
+        const dayMs = 86400000;
+        let s = document.getElementById('custom-start').value;
+        let e = document.getElementById('custom-end').value;
+        const isCustom = !!(s && e);
+        const tfBtn = document.querySelector('#timeframe-group .btn.active');
+        const tf = tfBtn ? tfBtn.id.replace('btn-', '') : 'all';
+        if (!isCustom) {
+            if (tf === 'all') return;
+            [s, e] = rangeForTimeframe(tf);
         }
-        setQuickStats('today');
+        const sMs = Date.parse(s + 'T00:00:00Z');
+        const eMs = Date.parse(e + 'T00:00:00Z');
+        if (Number.isNaN(sMs) || Number.isNaN(eMs)) return;
+
+        let nsMs, neMs;
+        if (isCustom) {
+            const step = (eMs - sMs) + dayMs;
+            nsMs = sMs + dir * step;
+            neMs = eMs + dir * step;
+        } else if (tf === 'week') {
+            nsMs = sMs + dir * 7 * dayMs;
+            neMs = eMs + dir * 7 * dayMs;
+        } else if (tf === 'month') {
+            const sd = new Date(sMs);
+            const ed = new Date(eMs);
+            const targetYear = sd.getUTCFullYear();
+            const targetMonth = sd.getUTCMonth() + dir;
+            const daysInTarget = new Date(Date.UTC(targetYear, targetMonth + 1, 0)).getUTCDate();
+            const endDay = Math.min(ed.getUTCDate(), daysInTarget);
+            nsMs = Date.UTC(targetYear, targetMonth, 1);
+            neMs = Date.UTC(targetYear, targetMonth, endDay);
+        } else {
+            nsMs = sMs + dir * dayMs;
+            neMs = eMs + dir * dayMs;
+        }
+        document.getElementById('custom-start').value = new Date(nsMs).toISOString().split('T')[0];
+        document.getElementById('custom-end').value = new Date(neMs).toISOString().split('T')[0];
+        applyRangeInputs();
     }
 
     function setPianoMode(mode) {
@@ -601,9 +686,11 @@
             m = JSON.parse(window.pianoteq.metrics());
             updateMetrics(m);
             updateHero(JSON.parse(window.pianoteq.hero()));
+            updateInsights(JSON.parse(window.pianoteq.insights()));
         } else {
             updateMetrics(m);
             updateHero({});
+            updateInsights([]);
         }
         updateRangeLabel(r);
         updateEmptyState(m);
@@ -644,6 +731,32 @@
     function fmtDate(iso) {
         const d = new Date(iso + 'T00:00:00Z');
         return d.toLocaleDateString('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+    }
+
+    function updateInsights(list) {
+        const ul = document.getElementById('insight-list');
+        if (!ul) return;
+        ul.innerHTML = '';
+        if (!list || !list.length) {
+            const li = document.createElement('li');
+            li.className = 'insight insight-empty';
+            li.textContent = 'No practice in this range yet.';
+            ul.appendChild(li);
+            return;
+        }
+        for (const item of list) {
+            const li = document.createElement('li');
+            li.className = 'insight';
+            const title = document.createElement('div');
+            title.className = 'insight-title';
+            title.textContent = item.title;
+            const text = document.createElement('div');
+            text.className = 'insight-text';
+            text.textContent = item.text;
+            li.appendChild(title);
+            li.appendChild(text);
+            ul.appendChild(li);
+        }
     }
 
     function updateMetrics(m) {
@@ -699,6 +812,16 @@
         });
     }
 
+    // Keep the hero sparkline crisp when the window or DPR changes.
+    let sparkResizeRaf = 0;
+    window.addEventListener('resize', function () {
+        if (sparkResizeRaf) return;
+        sparkResizeRaf = requestAnimationFrame(function () {
+            sparkResizeRaf = 0;
+            drawSpark(heroWeekly);
+        });
+    });
+
     // Hover a sparkline bar to see that week's total (listeners are registered
     // in the module bootstrap after wasm `init`, see below).
 
@@ -708,11 +831,13 @@
             window.pianoteq.set_key_filter(midi);
             const name = window.pianoteq.current_key();
             updateFilterBar(name);
+            refresh();
         }
     }
     function clearFilter() {
         if (window.pianoteq.ready) window.pianoteq.clear_filter();
         updateFilterBar('');
+        if (window.pianoteq.ready) refresh();
     }
     function updateFilterBar(name) {
         const chip = document.getElementById('filter-chip');
@@ -840,11 +965,12 @@
         });
         key.addEventListener('click', function () {
             const midi = Number(this.id.replace('key-', ''));
-            if (this.classList.contains('black-key')) {
-                setKeyFilter(midi);
-            } else {
-                // White keys: filter only if a real note (id is the midi number).
-                setKeyFilter(midi);
+            setKeyFilter(midi);
+        });
+        key.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                this.click();
             }
         });
     });
@@ -886,7 +1012,9 @@
         loadCalCells();
     }
     syncCalOverlay();
-    window.addEventListener('resize', syncCalOverlay);
+    window.addEventListener('resize', function () {
+        requestAnimationFrame(syncCalOverlay);
+    });
     function calOverlayCtx() {
         const ctx = calOverlay.getContext('2d');
         const dpr = window.devicePixelRatio || 1;
@@ -1023,11 +1151,11 @@
     window.pianoteq = {
         ready: false,
         set_range: () => {}, set_piano_mode: () => {}, set_theme: () => {},
-        metrics: () => '{}', hero: () => '{}',
+        metrics: () => '{}', hero: () => '{}', insights: () => '[]',
         set_key_filter: () => {}, set_key_filter_name: () => {}, clear_filter: () => {},
         current_key: () => '', current_piano_mode: () => 'hits',
         calendar_date_at: () => '', weekly_date_at: () => '', calendar_cell_rect: () => '',
-        calendar_cells: () => '[]',
+        calendar_cells: () => '[]', set_calendar_year: () => {},
         resize: () => {}, set_focus: () => {},
     };
     restoreViewState();
@@ -1073,6 +1201,7 @@
     // so this works from `file://`).
     const bytes = Uint8Array.from(atob("{{ wasm_b64 }}"), c => c.charCodeAt(0));
     initSync({ module: bytes });
+    init(JSON.stringify(DATA));
     window.pianoteq = {
         ready: true,
         set_range: (s, e) => set_range(s, e),
@@ -1084,6 +1213,7 @@
         calendar_cells: () => calendar_cells(),
         metrics: () => metrics(),
         hero: () => hero(),
+        insights: () => insights(),
         set_key_filter: (m) => set_key_filter(m),
         set_key_filter_name: (n) => set_key_filter_name(n),
         clear_filter: () => clear_filter(),
@@ -1091,13 +1221,24 @@
         current_piano_mode: () => current_piano_mode(),
         resize: () => resize(),
         set_focus: (id) => set_focus(id),
+        set_calendar_year: (y) => {
+            set_calendar_year(y);
+            syncCalOverlay();
+        },
     };
-    init(JSON.stringify(DATA));
     try {
         const savedKey = sessionStorage.getItem('pianoteq-key');
         if (savedKey) {
             window.pianoteq.set_key_filter_name(savedKey);
             updateFilterBar(window.pianoteq.current_key());
+        }
+    } catch (e) {}
+    try {
+        const savedCal = sessionStorage.getItem('pianoteq-calendar-year');
+        const sel = document.getElementById('calendar-year');
+        if (savedCal && sel && [...sel.options].some(o => o.value === savedCal)) {
+            sel.value = savedCal;
+            window.pianoteq.set_calendar_year(savedCal);
         }
     } catch (e) {}
     window.pianoteq.set_theme(document.documentElement.dataset.theme === 'dark');

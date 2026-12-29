@@ -4,7 +4,7 @@
 import { resolveTarget, launchAndConnect } from './helpers.mjs';
 
 const port = Number(process.env.CDP_PORT || '9335');
-const { ev, logs, close } = await launchAndConnect(resolveTarget(process.argv[2]), port);
+const { ev, logs, close, waitReady } = await launchAndConnect(resolveTarget(process.argv[2]), port);
 const failures = [];
 const check = (name, cond, detail = '') => {
   if (cond) console.log('PASS ' + name);
@@ -22,8 +22,13 @@ await new Promise((r) => setTimeout(r, 300));
 check('toggle flips to light', (await ev(`document.documentElement.dataset.theme`)) === 'light');
 check('toggle label flips to Dark', (await ev(`document.getElementById('theme-toggle').innerText`)) === 'Dark');
 
-await ev(`location.reload()`);
-await new Promise((r) => setTimeout(r, 4000));
+await ev(`window.__pianoteqReloadSentinel = 1`);
+try {
+  await ev(`location.reload()`);
+} catch {
+  /* the navigation may drop the Runtime.evaluate reply */
+}
+await waitReady(`!!(window.pianoteq && window.pianoteq.ready && !window.__pianoteqReloadSentinel)`);
 check('light persists after reload', (await ev(`document.documentElement.dataset.theme`)) === 'light');
 check('body light bg', (await ev(`getComputedStyle(document.body).backgroundColor`)) === 'rgb(244, 245, 247)');
 check('card light bg', (await ev(`getComputedStyle(document.querySelector('.card')).backgroundColor`)) === 'rgb(255, 255, 255)');
@@ -47,6 +52,6 @@ check('keygrid renders in dark', coverage > 0.5, 'mean=' + coverage.toFixed(2));
 
 check('no console errors', logs.length === 0, logs.slice(0, 3).join('; '));
 
-close();
+await close();
 console.log(failures.length ? `\n${failures.length} FAILED` : '\nAll checks passed');
 process.exit(failures.length ? 1 : 0);

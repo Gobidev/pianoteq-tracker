@@ -21,5 +21,6 @@ log = { workspace = true }
 notify = { workspace = true }
 notify-debouncer-full = { workspace = true }
 rayon = { workspace = true }
+serde = { workspace = true }
 serde_json = { workspace = true }
 walkdir = { workspace = true }

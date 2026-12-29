@@ -73,14 +73,16 @@ pub fn vertical(
             canvas.rounded_rect(x, y0 + plot_h - bar_h, bar_w, bar_h, 4.0, color);
         }
         if i % every == 0 {
-            canvas.text(
-                &labels[i],
-                x + bar_w / 2.0,
-                y0 + plot_h + 8.0,
-                theme.muted,
-                10.0,
-                "center",
-            );
+            if let Some(label) = labels.get(i) {
+                canvas.text(
+                    label,
+                    x + bar_w / 2.0,
+                    y0 + plot_h + 8.0,
+                    theme.muted,
+                    10.0,
+                    "center",
+                );
+            }
         }
     }
 }

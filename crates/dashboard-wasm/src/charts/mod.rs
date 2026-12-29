@@ -76,16 +76,17 @@ pub fn fmt_time(minutes: f64) -> String {
     if minutes < 1.0 {
         return format!("{}s", (minutes * 60.0).round() as i64);
     }
-    if minutes >= 60.0 {
-        let h = (minutes / 60.0).floor() as i64;
-        let m = (minutes % 60.0).round() as i64;
+    let total_minutes = minutes.round() as i64;
+    if total_minutes >= 60 {
+        let h = total_minutes / 60;
+        let m = total_minutes % 60;
         return if m > 0 {
             format!("{}h {}m", h, m)
         } else {
             format!("{}h", h)
         };
     }
-    format!("{}m", minutes.round() as i64)
+    format!("{}m", total_minutes)
 }
 
 /// Abbreviated `MM-DD` date for an ISO `YYYY-MM-DD` label.
@@ -125,7 +126,11 @@ pub fn draw_grid(
 ) -> f64 {
     let (x0, y0, _w, h) = plot;
     let step = nice_step(max_value, target_ticks);
-    let max_step = (max_value / step).ceil() * step;
+    if max_value <= 0.0 {
+        canvas.text(&fmt_time(0.0), x0 - 6.0, y0 + h, theme.muted, 11.0, "right");
+        return step;
+    }
+    let max_step = ((max_value / step).ceil() * step).max(step);
     let n = (max_step / step).ceil() as i64;
     for i in 0..=n {
         let v = i as f64 * step;
@@ -152,6 +157,7 @@ pub fn hit_test(
     daily: &[(String, f64)],
     monthly: &[(String, f64)],
     sessions_secs: &[u32],
+    calendar_window: Option<calendar::Window>,
     x: f64,
     y: f64,
 ) -> Option<String> {
@@ -164,7 +170,9 @@ pub fn hit_test(
                 .collect();
             bars::hit_test(w, h, &labels, &stats.day_of_week, x, y)
         }
-        "calendarChart" => calendar::hit_test(w, h, daily, x, y),
+        "calendarChart" => {
+            calendar_window.and_then(|window| calendar::hit_test(w, h, daily, window, x, y))
+        }
         "punchcardChart" => punchcard::hit_test(w, h, &stats.punchcard, x, y),
         "topNotesChart" => hbars::hit_test(w, h, &stats.top_notes, x, y),
         "keyTrendChart" => keygrid::hit_test(w, h, &stats.key_weeks, x, y),
@@ -200,26 +208,23 @@ pub fn hit_test(
 
 /// Render the dashboard charts for the current app state.
 pub fn render_all(app: &App) {
-    let dataset = app.dataset.borrow();
-    let stats: RangeStats = dataset.range_stats();
-    let monthly = dataset.monthly();
-    let daily = dataset.calendar_minutes();
-    let sessions_secs = dataset.sessions_secs_for_key();
+    let derived = app.derived();
     let theme = Theme::new(*app.dark.borrow());
     let filter = *app.key_filter.borrow();
     let focused = app.focused.borrow().clone();
     let hover_key = *app.hover_key.borrow();
-    drop(dataset);
+    let calendar_window = app.calendar_window(&derived.daily);
 
     for (id, _el, canvas) in &app.canvases {
         canvas.clear();
         draw_chart(
             id,
             canvas,
-            &stats,
-            &monthly,
-            &daily,
-            &sessions_secs,
+            &derived.stats,
+            &derived.monthly,
+            &derived.daily,
+            &derived.sessions_secs,
+            calendar_window,
             &theme,
             filter,
             &focused,
@@ -231,16 +236,12 @@ pub fn render_all(app: &App) {
 /// Redraw a single chart card (used to update the per-key cumulative
 /// highlight without re-rendering the whole dashboard).
 pub fn render_one(app: &App, id: &str) {
-    let dataset = app.dataset.borrow();
-    let stats: RangeStats = dataset.range_stats();
-    let monthly = dataset.monthly();
-    let daily = dataset.calendar_minutes();
-    let sessions_secs = dataset.sessions_secs_for_key();
+    let derived = app.derived();
     let theme = Theme::new(*app.dark.borrow());
     let filter = *app.key_filter.borrow();
     let focused = app.focused.borrow().clone();
     let hover_key = *app.hover_key.borrow();
-    drop(dataset);
+    let calendar_window = app.calendar_window(&derived.daily);
 
     for (cid, _el, canvas) in &app.canvases {
         if cid != id {
@@ -250,10 +251,11 @@ pub fn render_one(app: &App, id: &str) {
         draw_chart(
             cid,
             canvas,
-            &stats,
-            &monthly,
-            &daily,
-            &sessions_secs,
+            &derived.stats,
+            &derived.monthly,
+            &derived.daily,
+            &derived.sessions_secs,
+            calendar_window,
             &theme,
             filter,
             &focused,
@@ -290,6 +292,7 @@ fn draw_chart(
     monthly: &[(String, f64)],
     daily: &[(String, f64)],
     sessions_secs: &[u32],
+    calendar_window: Option<calendar::Window>,
     theme: &Theme,
     filter: Option<u8>,
     focused: &str,
@@ -304,7 +307,9 @@ fn draw_chart(
                 .collect();
             bars::vertical(canvas, &labels, &stats.day_of_week, "#10b981", theme);
         }
-        "calendarChart" => calendar::calendar(canvas, daily, filter.is_some(), theme),
+        "calendarChart" => {
+            calendar::calendar(canvas, daily, filter.is_some(), theme, calendar_window)
+        }
         "punchcardChart" => punchcard::punchcard(canvas, &stats.punchcard, theme),
         "topNotesChart" => hbars::hbars(canvas, &stats.top_notes, theme),
         "keyTrendChart" => keygrid::keygrid(canvas, &stats.key_weeks, filter, theme),
@@ -334,5 +339,103 @@ fn draw_chart(
             histogram::histogram(canvas, &counts, theme);
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    struct RecordingCanvas {
+        texts: RefCell<Vec<(String, f64, f64)>>,
+    }
+
+    impl RecordingCanvas {
+        fn new() -> Self {
+            Self {
+                texts: RefCell::new(Vec::new()),
+            }
+        }
+    }
+
+    impl Canvas for RecordingCanvas {
+        fn size(&self) -> (f64, f64) {
+            (300.0, 200.0)
+        }
+        fn clear(&self) {}
+        fn fill_rect(&self, _x: f64, _y: f64, _w: f64, _h: f64, _color: &str) {}
+        fn rounded_rect(&self, _x: f64, _y: f64, _w: f64, _h: f64, _r: f64, _color: &str) {}
+        fn line(
+            &self,
+            _x1: f64,
+            _y1: f64,
+            _x2: f64,
+            _y2: f64,
+            _color: &str,
+            _width: f64,
+            _dash: Option<&[f64]>,
+        ) {
+        }
+        fn circle(&self, _cx: f64, _cy: f64, _r: f64, _color: &str, _fill: bool) {}
+        fn polygon(&self, _points: &[(f64, f64)], _color: &str) {}
+        fn sector(
+            &self,
+            _cx: f64,
+            _cy: f64,
+            _r_in: f64,
+            _r_out: f64,
+            _start: f64,
+            _end: f64,
+            _color: &str,
+        ) {
+        }
+        fn arc(
+            &self,
+            _cx: f64,
+            _cy: f64,
+            _r: f64,
+            _start: f64,
+            _end: f64,
+            _color: &str,
+            _width: f64,
+        ) {
+        }
+        fn text(&self, s: &str, x: f64, y: f64, _color: &str, _size: f64, _align: &str) {
+            self.texts.borrow_mut().push((s.to_string(), x, y));
+        }
+    }
+
+    #[test]
+    fn formats_durations_with_carry() {
+        assert_eq!(fmt_time(0.0), "0m");
+        assert_eq!(fmt_time(0.5), "30s");
+        assert_eq!(fmt_time(59.6), "1h");
+        assert_eq!(fmt_time(119.99), "2h");
+        assert_eq!(fmt_time(90.4), "1h 30m");
+        assert_eq!(fmt_time(59.4), "59m");
+    }
+
+    #[test]
+    fn formats_counts_and_steps() {
+        assert_eq!(fmt_count(0), "0");
+        assert_eq!(fmt_count(999), "999");
+        assert_eq!(fmt_count(1000), "1,000");
+        assert_eq!(fmt_count(1234567), "1,234,567");
+        assert_eq!(nice_step(0.0, 5), 1.0);
+        assert_eq!(nice_step(100.0, 5), 20.0);
+        assert_eq!(short_date("2026-04-02"), "04-02");
+    }
+
+    #[test]
+    fn zero_max_grid_has_finite_coordinates() {
+        let canvas = RecordingCanvas::new();
+        let theme = Theme::new(false);
+        let step = draw_grid(&canvas, (50.0, 20.0, 200.0, 100.0), 0.0, 5, &theme);
+        assert_eq!(step, 1.0);
+        let texts = canvas.texts.borrow();
+        assert_eq!(texts.len(), 1);
+        assert_eq!(texts[0].0, "0m");
+        assert!(texts[0].1.is_finite() && texts[0].2.is_finite());
     }
 }

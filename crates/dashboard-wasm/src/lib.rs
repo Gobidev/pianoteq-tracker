@@ -9,9 +9,10 @@ mod canvas;
 mod charts;
 mod color;
 mod data;
+mod insights;
 
 use canvas::{Canvas, WasmCanvas};
-use data::Dataset;
+use data::{Dataset, RangeStats};
 use tracker_core::{note_index, MIDI_MAX, MIDI_MIN, NUM_KEYS};
 
 thread_local! {
@@ -34,13 +35,63 @@ const CHART_IDS: [&str; 11] = [
 
 struct App {
     dataset: RefCell<Dataset>,
+    derived: RefCell<Option<Rc<Derived>>>,
     canvases: Vec<(String, HtmlCanvasElement, WasmCanvas)>,
     mode: RefCell<String>,
     dark: RefCell<bool>,
     key_filter: RefCell<Option<u8>>,
     focused: RefCell<String>,
     hover_key: RefCell<Option<usize>>,
+    calendar_year: RefCell<Option<i32>>,
     tooltip: HtmlElement,
+}
+
+/// Aggregated chart series cached for the current range/key filter. Hover
+/// handling and single-chart redraws reuse this instead of recomputing every
+/// series over the whole dataset.
+struct Derived {
+    stats: RangeStats,
+    daily: Vec<(String, f64)>,
+    monthly: Vec<(String, f64)>,
+    sessions_secs: Vec<u32>,
+}
+
+impl App {
+    fn derived(&self) -> Rc<Derived> {
+        if let Some(derived) = self.derived.borrow().as_ref() {
+            return Rc::clone(derived);
+        }
+        let derived = {
+            let ds = self.dataset.borrow();
+            Rc::new(Derived {
+                stats: ds.range_stats(),
+                daily: ds.calendar_minutes(),
+                monthly: ds.monthly(),
+                sessions_secs: ds.sessions_secs_for_key(),
+            })
+        };
+        *self.derived.borrow_mut() = Some(Rc::clone(&derived));
+        derived
+    }
+
+    fn invalidate_derived(&self) {
+        *self.derived.borrow_mut() = None;
+    }
+
+    /// Clear the per-key cumulative hover index without redrawing; the caller
+    /// is about to re-render the charts anyway.
+    fn reset_key_hover(&self) {
+        *self.hover_key.borrow_mut() = None;
+    }
+
+    /// The calendar window for the currently selected view (a specific year or
+    /// the latest 365 days).
+    fn calendar_window(&self, days: &[(String, f64)]) -> Option<charts::calendar::Window> {
+        match *self.calendar_year.borrow() {
+            Some(year) => charts::calendar::Window::year(year),
+            None => charts::calendar::Window::latest(days),
+        }
+    }
 }
 
 /// Initialize the dashboard: parse the embedded dataset and set up all canvas
@@ -79,12 +130,14 @@ pub fn init(data_json: &str) -> Result<(), JsValue> {
 
     let app = Rc::new(App {
         dataset: RefCell::new(dataset),
+        derived: RefCell::new(None),
         canvases,
         mode: RefCell::new("hits".to_string()),
         dark: RefCell::new(false),
         key_filter: RefCell::new(None),
         focused: RefCell::new(String::new()),
         hover_key: RefCell::new(None),
+        calendar_year: RefCell::new(None),
         tooltip,
     });
 
@@ -181,20 +234,18 @@ fn hover(app: &App, ev: &MouseEvent) {
             canvas.client_height() as f64,
         )
     };
-    let stats = app.dataset.borrow().range_stats();
-    let daily = app.dataset.borrow().calendar_minutes();
-    let monthly = app.dataset.borrow().monthly();
-    let sessions_secs = app.dataset.borrow().sessions_secs_for_key();
+    let derived = app.derived();
     let focused = app.focused.borrow().clone();
     let Some(text) = charts::hit_test(
         &id,
         &focused,
         w,
         h,
-        &stats,
-        &daily,
-        &monthly,
-        &sessions_secs,
+        &derived.stats,
+        &derived.daily,
+        &derived.monthly,
+        &derived.sessions_secs,
+        app.calendar_window(&derived.daily),
         x,
         y,
     ) else {
@@ -203,7 +254,7 @@ fn hover(app: &App, ev: &MouseEvent) {
         return;
     };
     if id == "keyCumulativeChart" {
-        let k = charts::keycumulative_hover_key(&focused, &stats, w, h, x, y);
+        let k = charts::keycumulative_hover_key(&focused, &derived.stats, w, h, x, y);
         if k != *app.hover_key.borrow() {
             *app.hover_key.borrow_mut() = k;
             charts::render_one(app, "keyCumulativeChart");
@@ -262,9 +313,10 @@ pub fn set_range(start_iso: &str, end_iso: &str) {
             app.dataset
                 .borrow_mut()
                 .set_range(start_iso.to_string(), end_iso.to_string());
+            app.invalidate_derived();
+            app.reset_key_hover();
             charts::render_all(app);
             render_piano(app);
-            clear_key_hover(app);
             app.tooltip.style().set_property("display", "none").ok();
         }
     });
@@ -305,6 +357,8 @@ pub fn set_key_filter(midi: u8) {
         if let Some(app) = slot.borrow().as_deref() {
             *app.key_filter.borrow_mut() = Some(midi);
             app.dataset.borrow_mut().set_key_filter(midi);
+            app.invalidate_derived();
+            app.reset_key_hover();
             charts::render_all(app);
             render_piano(app);
             app.tooltip.style().set_property("display", "none").ok();
@@ -341,9 +395,10 @@ pub fn clear_filter() {
         if let Some(app) = slot.borrow().as_deref() {
             *app.key_filter.borrow_mut() = None;
             app.dataset.borrow_mut().clear_key_filter();
+            app.invalidate_derived();
+            app.reset_key_hover();
             charts::render_all(app);
             render_piano(app);
-            clear_key_hover(app);
             app.tooltip.style().set_property("display", "none").ok();
         }
     });
@@ -422,6 +477,44 @@ fn previous_period_time(ds: &Dataset) -> Option<u64> {
     )
 }
 
+/// Switch the calendar view to a full calendar year (e.g. `"2026"`), or pass
+/// an empty string to return to the latest 365-day window.
+#[wasm_bindgen]
+pub fn set_calendar_year(year: &str) {
+    let parsed = year
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .filter(|y| charts::calendar::Window::year(*y).is_some());
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            *app.calendar_year.borrow_mut() = parsed;
+            app.tooltip.style().set_property("display", "none").ok();
+            charts::render_one(app, "calendarChart");
+        }
+    });
+}
+
+/// Actionable insight cards for the current range and key filter, as JSON:
+/// `[{"title":"Best day","text":"..."}, …]`.
+#[wasm_bindgen]
+pub fn insights() -> String {
+    let mut out = "[]".to_string();
+    APP.with(|slot| {
+        if let Some(app) = slot.borrow().as_deref() {
+            let derived = app.derived();
+            let items = insights::build(
+                &derived.stats,
+                &derived.sessions_secs,
+                *app.key_filter.borrow(),
+                today_local(),
+            );
+            out = serde_json::to_string(&items).unwrap_or_else(|_| "[]".to_string());
+        }
+    });
+    out
+}
+
 /// Switch chart chrome (axis text, grid lines, empty cells) between the light
 /// and dark themes and re-render everything.
 #[wasm_bindgen]
@@ -429,9 +522,9 @@ pub fn set_theme(dark: bool) {
     APP.with(|slot| {
         if let Some(app) = slot.borrow().as_deref() {
             *app.dark.borrow_mut() = dark;
+            app.reset_key_hover();
             charts::render_all(app);
             render_piano(app);
-            clear_key_hover(app);
             app.tooltip.style().set_property("display", "none").ok();
         }
     });
@@ -444,11 +537,14 @@ pub fn calendar_date_at(x: f64, y: f64) -> String {
     let mut result = String::new();
     APP.with(|slot| {
         if let Some(app) = slot.borrow().as_deref() {
-            let daily = app.dataset.borrow().calendar_minutes();
+            let derived = app.derived();
+            let Some(window) = app.calendar_window(&derived.daily) else {
+                return;
+            };
             for (id, _canvas, ctx) in &app.canvases {
                 if id == "calendarChart" {
                     let (w, h) = ctx.size();
-                    if let Some(d) = charts::calendar::date_at(w, h, &daily, x, y) {
+                    if let Some(d) = charts::calendar::date_at(w, h, window, x, y) {
                         result = d;
                     }
                     break;
@@ -467,12 +563,15 @@ pub fn calendar_cell_rect(x: f64, y: f64) -> String {
     let mut result = String::new();
     APP.with(|slot| {
         if let Some(app) = slot.borrow().as_deref() {
-            let daily = app.dataset.borrow().calendar_minutes();
+            let derived = app.derived();
+            let Some(window) = app.calendar_window(&derived.daily) else {
+                return;
+            };
             for (id, _canvas, ctx) in &app.canvases {
                 if id == "calendarChart" {
                     let (w, h) = ctx.size();
                     if let Some((cx, cy, cw, ch, d)) =
-                        charts::calendar::cell_rect(w, h, &daily, x, y)
+                        charts::calendar::cell_rect(w, h, window, x, y)
                     {
                         result = serde_json::json!({
                             "x": cx, "y": cy, "w": cw, "h": ch, "d": d
@@ -495,11 +594,15 @@ pub fn calendar_cells() -> String {
     let mut result = String::new();
     APP.with(|slot| {
         if let Some(app) = slot.borrow().as_deref() {
-            let daily = app.dataset.borrow().calendar_minutes();
+            let derived = app.derived();
+            let window = app.calendar_window(&derived.daily);
             for (id, _canvas, ctx) in &app.canvases {
                 if id == "calendarChart" {
                     let (w, h) = ctx.size();
-                    let cells_json: Vec<_> = charts::calendar::cells(w, h, &daily)
+                    let cells = window
+                        .map(|window| charts::calendar::cells(w, h, window))
+                        .unwrap_or_default();
+                    let cells_json: Vec<_> = cells
                         .iter()
                         .map(|(d, x, y, cw, ch)| {
                             serde_json::json!({ "d": d, "x": x, "y": y, "w": cw, "h": ch })
@@ -521,11 +624,11 @@ pub fn weekly_date_at(x: f64, _y: f64) -> String {
     let mut result = String::new();
     APP.with(|slot| {
         if let Some(app) = slot.borrow().as_deref() {
-            let stats = app.dataset.borrow().range_stats();
+            let derived = app.derived();
             for (id, _canvas, ctx) in &app.canvases {
                 if id == "weeklyChart" {
                     let (w, h) = ctx.size();
-                    if let Some(d) = charts::line::week_at(w, h, &stats.weekly, x) {
+                    if let Some(d) = charts::line::week_at(w, h, &derived.stats.weekly, x) {
                         result = d;
                     }
                     break;

@@ -20,9 +20,9 @@ The project is released into the public domain under the Unlicense (`LICENSE`; w
 ## Architecture & Data Flow
 
 1. **Discovery and parsing (CLI)**
-   - `store::FileStore` recursively finds `.mid` files, parses filenames and MIDI bodies in parallel, and caches results by path with `(mtime, len)` stat signatures.
+   - `store::FileStore` recursively finds `.mid` files, parses filenames and MIDI bodies in parallel, and caches results by path with `(mtime, len)` stat signatures. `scan_with_cache()` optionally loads/saves a persistent JSON parse cache (`--cache-file` / `--no-cache`, default under XDG cache dir); corrupt or incompatible cache files are ignored and rewritten.
    - Pianoteq filenames encode session start date/time, note count, and duration. MIDI bodies provide per-key hit counts and velocity sums for MIDI notes 21–108 (88 keys).
-   - `reconcile()` handles watch mode: only new/changed files are re-parsed; removed files are dropped; unparseable files stay cached so they are not retried continuously.
+   - `reconcile()` handles watch mode: only new/changed files are re-parsed; removed files are dropped; unparseable files stay cached so they are not retried continuously, and the persistent cache is rewritten after changes.
 
 2. **Aggregation (`tracker-core`)**
    - `Ingest` merges sessions into daily `DayRecord`s.
@@ -55,10 +55,10 @@ The project is released into the public domain under the Unlicense (`LICENSE`; w
 - **Single-file output**: never introduce external runtime assets, CDNs, or network dependencies into the generated page.
 - **Key cross-filtering is an approximation**: per-key practice time is derived from each day's share of hits (per-key seconds are not stored). Values stay fractional so rare keys still render; avoid rounding to whole minutes before aggregation.
 - **Scope of filters**:
-  - Time-of-day, weekday, punchcard, weekly trend, histogram, cumulative time/notes, hero/metrics, and calendar respond to key filtering.
-  - The per-key cumulative chart and `hits`/`top_notes` remain unfiltered.
+  - Time-of-day, weekday, punchcard, weekly trend, histogram, cumulative time/notes, hero/metrics, insights, and calendar respond to key filtering.
+  - The per-key cumulative chart and `hits`/`top_notes` remain unfiltered (the top-note insight is hidden while a key filter is active).
   - Monthly totals are intentionally all-time and ignore the selected timeframe.
-  - Calendar always covers the 365-day window ending at the latest record.
+  - Calendar defaults to the 365-day window ending at the latest record, with a year selector for full Jan–Dec archive years; JS also persists the chosen year in `sessionStorage`.
   - Session-level stats are start-date attributed; duration is midnight-split.
 - **Dates & time**: ISO `YYYY-MM-DD` strings compare lexically for range filtering. Browser-local dates matter for Today/This Week/This Month and streaks; use local date helpers rather than UTC conversions for user-calendar semantics.
 - **Wasm-bindgen pinning**: `dashboard-wasm` pins exact `wasm-bindgen`, `js-sys`, and `web-sys` versions. The wasm-bindgen CLI version used at build time must match the pinned crate version. When bumping them, update `README.md`, `packaging/aur/PKGBUILD` behavior assumptions, and regenerate wasm outputs.
@@ -77,7 +77,7 @@ Common commands:
 - `make ARCHIVE=... OUT=...` — override archive/output paths.
 - `cargo test --workspace` — Rust unit/integration tests.
 - `cargo clippy --workspace --all-targets -- -D warnings` and `cargo fmt --all -- --check` — lints/formatting.
-- `make test-cdp` — build then run browser suites (requires Node.js 18+ and Chromium/Chrome; see `scripts/cdp/README.md` for env vars like `CHROME_BIN`, `CDP_PORT`).
+- `make test-cdp` — build then run browser suites (requires Node.js 22+ and Chromium/Chrome; see `scripts/cdp/README.md` for env vars like `CHROME_BIN`, `CDP_PORT`).
 - `make aur-srcinfo` — regenerate `packaging/aur/.SRCINFO` with `makepkg --printsrcinfo`.
 
 Build notes:

@@ -16,6 +16,33 @@ fn dow(date: NaiveDate) -> i64 {
     date.weekday().num_days_from_monday() as i64
 }
 
+/// Date window displayed by the calendar (inclusive).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub start: NaiveDate,
+    pub end: NaiveDate,
+}
+
+impl Window {
+    /// Default view: the 365-day window ending at the most recent record.
+    pub fn latest(days: &[(String, f64)]) -> Option<Self> {
+        let (last_date, _) = days.last()?;
+        let end = NaiveDate::parse_from_str(last_date, "%Y-%m-%d").ok()?;
+        Some(Self {
+            start: end - Duration::days(364),
+            end,
+        })
+    }
+
+    /// Full calendar year, January 1 through December 31.
+    pub fn year(year: i32) -> Option<Self> {
+        Some(Self {
+            start: NaiveDate::from_ymd_opt(year, 1, 1)?,
+            end: NaiveDate::from_ymd_opt(year, 12, 31)?,
+        })
+    }
+}
+
 struct GridGeom {
     x0: f64,
     y0: f64,
@@ -26,11 +53,10 @@ struct GridGeom {
     end: NaiveDate,
 }
 
-/// Shared geometry for the 365-day grid. Used by both drawing and hit-testing.
-fn geometry(w: f64, h: f64, days: &[(String, f64)]) -> Option<GridGeom> {
-    let (last_date, _) = days.last()?;
-    let end = NaiveDate::parse_from_str(last_date, "%Y-%m-%d").ok()?;
-    let start = end - Duration::days(364);
+/// Shared geometry for the calendar grid. Used by both drawing and hit-testing.
+fn geometry(w: f64, h: f64, window: Window) -> GridGeom {
+    let start = window.start;
+    let end = window.end;
     let start_monday = start - Duration::days(dow(start));
     let cols = ((end - start_monday).num_days() / 7) as usize + 1;
 
@@ -42,7 +68,7 @@ fn geometry(w: f64, h: f64, days: &[(String, f64)]) -> Option<GridGeom> {
     let avail_h = (h - margin_top - margin_bottom).max(1.0);
     let cell = (avail_w / cols as f64).min(avail_h / 7.0).floor().max(2.0);
     let x0 = margin_left + (avail_w - cols as f64 * cell) / 2.0;
-    Some(GridGeom {
+    GridGeom {
         x0,
         y0: margin_top,
         cell,
@@ -50,12 +76,12 @@ fn geometry(w: f64, h: f64, days: &[(String, f64)]) -> Option<GridGeom> {
         start_monday,
         start,
         end,
-    })
+    }
 }
 
 /// ISO date string under `(x, y)`, if any.
-pub fn date_at(w: f64, h: f64, days: &[(String, f64)], x: f64, y: f64) -> Option<String> {
-    cell_rect(w, h, days, x, y).map(|(_, _, _, _, d)| d)
+pub fn date_at(w: f64, h: f64, window: Window, x: f64, y: f64) -> Option<String> {
+    cell_rect(w, h, window, x, y).map(|(_, _, _, _, d)| d)
 }
 
 /// Pixel rect (x, y, w, h) + ISO date of the cell under `(x, y)`, if any. Feeds
@@ -64,11 +90,11 @@ pub fn date_at(w: f64, h: f64, days: &[(String, f64)], x: f64, y: f64) -> Option
 pub fn cell_rect(
     w: f64,
     h: f64,
-    days: &[(String, f64)],
+    window: Window,
     x: f64,
     y: f64,
 ) -> Option<(f64, f64, f64, f64, String)> {
-    let g = geometry(w, h, days)?;
+    let g = geometry(w, h, window);
     if x < g.x0 || y < g.y0 {
         return None;
     }
@@ -90,14 +116,12 @@ pub fn cell_rect(
     ))
 }
 
-/// Rect + ISO date for every visible cell in the 365-day grid, in column-major
-/// order. Feeds the JS drag-to-select overlay, which highlights exactly the
-/// cells whose dates fall between the brushed start and end dates.
-pub fn cells(w: f64, h: f64, days: &[(String, f64)]) -> Vec<(String, f64, f64, f64, f64)> {
-    let Some(g) = geometry(w, h, days) else {
-        return Vec::new();
-    };
-    let mut out = Vec::with_capacity(365);
+/// Rect + ISO date for every visible cell in the calendar window, in
+/// column-major order. Feeds the JS drag-to-select overlay, which highlights
+/// exactly the cells whose dates fall between the brushed start and end dates.
+pub fn cells(w: f64, h: f64, window: Window) -> Vec<(String, f64, f64, f64, f64)> {
+    let g = geometry(w, h, window);
+    let mut out = Vec::with_capacity(370);
     for c in 0..g.cols as i64 {
         let week_start = g.start_monday + Duration::days(7 * c);
         for r in 0..7i64 {
@@ -118,21 +142,15 @@ pub fn cells(w: f64, h: f64, days: &[(String, f64)]) -> Vec<(String, f64, f64, f
 }
 
 /// Tooltip for the cell under `(x, y)`: date + practice minutes.
-pub fn hit_test(w: f64, h: f64, days: &[(String, f64)], x: f64, y: f64) -> Option<String> {
-    let g = geometry(w, h, days)?;
-    if x < g.x0 || y < g.y0 {
-        return None;
-    }
-    let c = ((x - g.x0) / g.cell) as i64;
-    let r = ((y - g.y0) / g.cell) as i64;
-    if c < 0 || c >= g.cols as i64 || !(0..7).contains(&r) {
-        return None;
-    }
-    let date = g.start_monday + Duration::days(7 * c + r);
-    if date < g.start || date > g.end {
-        return None;
-    }
-    let key = date.format("%Y-%m-%d").to_string();
+pub fn hit_test(
+    w: f64,
+    h: f64,
+    days: &[(String, f64)],
+    window: Window,
+    x: f64,
+    y: f64,
+) -> Option<String> {
+    let (_, _, _, _, key) = cell_rect(w, h, window, x, y)?;
     let minutes = days
         .iter()
         .find(|(d, _)| *d == key)
@@ -141,18 +159,37 @@ pub fn hit_test(w: f64, h: f64, days: &[(String, f64)], x: f64, y: f64) -> Optio
     Some(format!("{} — {}", key, fmt_time(minutes)))
 }
 
-/// Draw a 365-day heatmap ending at the most recent record. When `rescale` is
-/// set (key filter active) the color buckets are scaled to the strongest day so
-/// sparse per-key minutes still span the full ramp.
-pub fn calendar(canvas: &dyn Canvas, days: &[(String, f64)], rescale: bool, theme: &Theme) {
+/// Maximum practice minutes among days inside `window` (ISO dates compare
+/// lexically). Key-filtered color scaling must use the visible window only.
+fn window_max(days: &[(String, f64)], window: Window) -> f64 {
+    let start = window.start.format("%Y-%m-%d").to_string();
+    let end = window.end.format("%Y-%m-%d").to_string();
+    days.iter()
+        .filter(|(d, _)| d.as_str() >= start.as_str() && d.as_str() <= end.as_str())
+        .map(|(_, m)| *m)
+        .fold(0.0, f64::max)
+}
+
+/// Draw a heatmap for `window` (the latest 365 days by default, or a full
+/// calendar year). When `rescale` is set (key filter active) the color buckets
+/// are scaled to the strongest day in the visible window so sparse per-key
+/// minutes still span the full ramp.
+pub fn calendar(
+    canvas: &dyn Canvas,
+    days: &[(String, f64)],
+    rescale: bool,
+    theme: &Theme,
+    window: Option<Window>,
+) {
     let (w, h) = canvas.size();
-    let Some(g) = geometry(w, h, days) else {
+    let Some(window) = window else {
         canvas.text("No data", w / 2.0, h / 2.0, theme.muted, 12.0, "center");
         return;
     };
+    let g = geometry(w, h, window);
 
     let by_day: HashMap<&str, f64> = days.iter().map(|(d, m)| (d.as_str(), *m)).collect();
-    let max_value = days.iter().map(|(_, m)| *m).fold(0.0, f64::max);
+    let max_value = window_max(days, window);
     let gap = if g.cell >= 4.0 { 2.0 } else { 1.0 };
 
     // Weekday labels on the left.
@@ -204,5 +241,63 @@ pub fn calendar(canvas: &dyn Canvas, days: &[(String, f64)], rescale: bool, them
                 color,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{cells, date_at, window_max, Window};
+    use chrono::NaiveDate;
+
+    #[test]
+    fn year_window_covers_full_year() {
+        let window = Window::year(2026).unwrap();
+        let c = cells(900.0, 200.0, window);
+        assert_eq!(c.len(), 365);
+        assert_eq!(c.first().unwrap().0, "2026-01-01");
+        assert_eq!(c.last().unwrap().0, "2026-12-31");
+
+        let leap = Window::year(2024).unwrap();
+        assert_eq!(cells(900.0, 200.0, leap).len(), 366);
+
+        // Hit-testing and cell geometry share the same coordinate system.
+        let (d, x, y, w, h) = c[c.len() / 2].clone();
+        assert_eq!(
+            date_at(900.0, 200.0, window, x + w / 2.0, y + h / 2.0).as_deref(),
+            Some(d.as_str())
+        );
+
+        // No hit outside the year.
+        let start = NaiveDate::from_ymd_opt(2025, 12, 31).unwrap();
+        let prev = Window { start, end: start };
+        let prev_cells = cells(900.0, 200.0, prev);
+        assert_eq!(prev_cells.len(), 1);
+        assert_eq!(date_at(900.0, 200.0, prev, -10.0, 0.0), None);
+    }
+
+    #[test]
+    fn latest_window_ends_at_last_day() {
+        let days = vec![("2026-04-02".to_string(), 1.0)];
+        let window = Window::latest(&days).unwrap();
+        assert_eq!(window.end, NaiveDate::from_ymd_opt(2026, 4, 2).unwrap());
+        assert_eq!(window.start, NaiveDate::from_ymd_opt(2025, 4, 3).unwrap());
+        assert_eq!(cells(900.0, 200.0, window).len(), 365);
+        assert!(Window::latest(&[]).is_none());
+    }
+
+    #[test]
+    fn window_max_only_uses_visible_days() {
+        let days = vec![
+            ("2025-12-31".to_string(), 100.0),
+            ("2026-01-01".to_string(), 5.0),
+            ("2026-06-01".to_string(), 20.0),
+            ("2026-12-31".to_string(), 8.0),
+            ("2027-01-01".to_string(), 90.0),
+        ];
+        let window = Window::year(2026).unwrap();
+        assert_eq!(window_max(&days, window), 20.0);
+        let rolling = Window::latest(&days).unwrap();
+        assert_eq!(rolling.end, NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
+        assert_eq!(window_max(&days, rolling), 90.0);
     }
 }

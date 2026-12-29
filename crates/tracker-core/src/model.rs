@@ -31,7 +31,7 @@ pub fn note_name(midi: u8) -> String {
 /// Per-note aggregates extracted from a MIDI file body.
 ///
 /// Arrays are `NUM_KEYS` long, indexed by `note - MIDI_MIN`.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct NoteData {
     /// Number of `note_on` events per key (velocity > 0).
     pub hits: Vec<u32>,
@@ -54,7 +54,7 @@ impl NoteData {
 }
 
 /// Metadata parsed from a Pianoteq archive filename.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionMeta {
     pub start: NaiveDateTime,
     pub end: NaiveDateTime,

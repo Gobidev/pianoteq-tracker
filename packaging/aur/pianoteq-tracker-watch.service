@@ -1,6 +1,9 @@
 [Unit]
 Description=Pianoteq practice tracker (watch mode with live dashboard)
 Documentation=https://github.com/Gobidev/pianoteq-tracker
+# Skip until Pianoteq has created the archive directory; if it appears later,
+# start the user service again (or re-login).
+ConditionPathExists=%h/.local/share/Modartt/Pianoteq/Archive
 
 [Service]
 Type=simple

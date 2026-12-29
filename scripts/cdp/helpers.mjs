@@ -10,6 +10,8 @@
 //   - CDP_PORT    (default 9333..9335 per test) overrides the debug port.
 
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -24,18 +26,63 @@ export function resolveTarget(pathArg) {
 
 /**
  * Launch headless Chromium on `target`, wait for the page, and return
- * `{ ev, logs, close }`:
+ * `{ ev, logs, waitReady, close }`:
  *   - `ev(expr)` evaluates a JS expression in the page and returns its value.
- *   - `logs`    collects any uncaught exceptions thrown in the page.
- *   - `close()` kills the browser.
+ *   - `logs`     collects any uncaught exceptions thrown in the page.
+ *   - `waitReady(predicate?)` polls until `window.pianoteq.ready` (or a custom
+ *     JS boolean predicate) is true.
+ *   - `close()`  kills the browser, waits for it to exit and removes its
+ *     temporary profile.
  */
 export async function launchAndConnect(target, port) {
   const chromeBin = process.env.CHROME_BIN || 'chromium';
+  const profileDir = mkdtempSync(path.join(os.tmpdir(), 'pianoteq-cdp-'));
   const chrome = spawn(
     chromeBin,
-    ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, target],
+    [
+      '--headless=new',
+      '--no-sandbox',
+      '--disable-gpu',
+      `--user-data-dir=${profileDir}`,
+      `--remote-debugging-port=${port}`,
+      target,
+    ],
   );
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  let exited = false;
+  const exitPromise = new Promise((resolve) => {
+    chrome.once('exit', () => {
+      exited = true;
+      resolve();
+    });
+    chrome.once('error', () => resolve());
+  });
+  const cleanup = () => {
+    try {
+      rmSync(profileDir, { recursive: true, force: true });
+    } catch {
+      /* best effort */
+    }
+  };
+  const killChrome = () => {
+    if (exited) return;
+    try {
+      chrome.kill('SIGKILL');
+    } catch {
+      /* already gone */
+    }
+  };
+  const onProcessExit = () => {
+    killChrome();
+    cleanup();
+  };
+  process.once('exit', onProcessExit);
+  const abort = async () => {
+    process.off('exit', onProcessExit);
+    killChrome();
+    await Promise.race([exitPromise, sleep(1000)]);
+    cleanup();
+  };
 
   let ws;
   for (let i = 0; i < 40; i++) {
@@ -52,45 +99,113 @@ export async function launchAndConnect(target, port) {
     }
   }
   if (!ws) {
-    chrome.kill();
+    await abort();
     throw new Error(`could not connect to Chromium on port ${port} (is ${chromeBin} installed?)`);
   }
-  await new Promise((resolve, reject) => {
-    ws.onopen = resolve;
-    ws.onerror = () => reject(new Error('DevTools WebSocket connection failed'));
-  });
+  try {
+    await new Promise((resolve, reject) => {
+      ws.onopen = resolve;
+      ws.onerror = () => reject(new Error('DevTools WebSocket connection failed'));
+    });
+  } catch (e) {
+    await abort();
+    throw e;
+  }
 
   let id = 0;
   const pending = new Map();
   const logs = [];
+  const rejectPending = (err) => {
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+    }
+    pending.clear();
+  };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.id && pending.has(m.id)) {
-      pending.get(m.id)(m.result);
+      const entry = pending.get(m.id);
       pending.delete(m.id);
+      clearTimeout(entry.timer);
+      if (m.error) entry.reject(new Error(`CDP error: ${m.error.message || JSON.stringify(m.error)}`));
+      else entry.resolve(m.result);
     } else if (m.method === 'Runtime.exceptionThrown') {
       logs.push(String(m.params.exceptionDetails.exception?.description ?? ''));
     }
   };
+  ws.onclose = () => rejectPending(new Error('DevTools WebSocket closed'));
   const send = (method, params = {}) =>
-    new Promise((r) => {
+    new Promise((resolve, reject) => {
       const i = ++id;
-      pending.set(i, r);
-      ws.send(JSON.stringify({ id: i, method, params }));
+      const timer = setTimeout(() => {
+        pending.delete(i);
+        reject(new Error(`CDP ${method} timed out`));
+      }, 15000);
+      pending.set(i, { resolve, reject, timer });
+      try {
+        ws.send(JSON.stringify({ id: i, method, params }));
+      } catch (e) {
+        clearTimeout(timer);
+        pending.delete(i);
+        reject(e);
+      }
     });
 
-  await send('Runtime.enable');
-  await sleep(3000); // let the page boot + wasm init
+  const waitReady = async (predicate = '!!(window.pianoteq && window.pianoteq.ready)') => {
+    let lastErr = null;
+    for (let i = 0; i < 100; i++) {
+      try {
+        const res = await send('Runtime.evaluate', {
+          expression: predicate,
+          returnByValue: true,
+        });
+        if (res?.result?.value) return;
+        lastErr = null;
+      } catch (e) {
+        // Evaluation can fail while the document is navigating; retry.
+        lastErr = e;
+      }
+      await sleep(100);
+    }
+    throw new Error(
+      'timed out waiting for dashboard wasm to initialize' +
+        (lastErr ? `: ${lastErr.message}` : ''),
+    );
+  };
 
-  const ev = async (expr) =>
-    (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result.value;
+  try {
+    await send('Runtime.enable');
+    await waitReady();
+  } catch (e) {
+    await abort();
+    throw e;
+  }
+
+  const ev = async (expr) => {
+    const res = await send('Runtime.evaluate', { expression: expr, returnByValue: true });
+    if (res.exceptionDetails) {
+      const detail =
+        res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'unknown';
+      throw new Error(`page evaluation failed: ${detail}`);
+    }
+    return res.result?.value;
+  };
 
   return {
     ev,
     logs,
-    close: () => {
-      ws.close();
-      chrome.kill();
+    waitReady,
+    close: async () => {
+      process.off('exit', onProcessExit);
+      try {
+        ws.close();
+      } catch {
+        /* already closed */
+      }
+      killChrome();
+      await Promise.race([exitPromise, sleep(1000)]);
+      cleanup();
     },
   };
 }

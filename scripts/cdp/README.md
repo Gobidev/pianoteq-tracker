@@ -9,7 +9,7 @@ non-zero if anything fails (CI-friendly).
 
 ## Prerequisites
 
-- Node.js ≥ 18 (global `fetch` and `WebSocket`).
+- Node.js ≥ 22 (built-in global `fetch` and `WebSocket`).
 - A Chromium/Chrome binary on `PATH` as `chromium` (override with
   `CHROME_BIN`).
 
@@ -68,8 +68,11 @@ All three accept an optional path argument (default `index.html`).
 - The all-time metric cards are checked against a reference computation done
   directly over the page's embedded `window.DATA` (records), so a regression in
   the WASM metric aggregation is caught with no manual baseline values. Brush
-  targets, piano hit counts, and range-filter expectations are also derived
-  from `window.DATA`, so nothing in the suites hardcodes personal archive data.
+  targets, the tested piano key, hit counts, and range-filter expectations are
+  also derived from `window.DATA`, so nothing in the suites hardcodes personal
+  archive data or dates.
+- Each browser launches with a temporary `--user-data-dir`, and the suites poll
+  for `window.pianoteq.ready` instead of using fixed boot sleeps.
 - A sparse-key cross-filter check picks the least-played key with any hits and
   asserts every chart still renders pixel content (sub-minute values are kept
   as fractional minutes instead of rounding to zero).

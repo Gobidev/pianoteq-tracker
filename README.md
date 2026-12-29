@@ -14,7 +14,8 @@ The original Python version took ~28 s to scan a real 1,597-file archive. The Ru
 - **Hero Summary**: the range's practice time as a big number, a delta vs the previous period of equal length, and a weekly bar sparkline — hover a bar for that week's exact total.
 - **88-Key Interactive Heatmap**: per-key hit counts or average velocity, colored live by hover mode, with hover tooltips showing hits, share of total, and average velocity. Click a key to **cross-filter** the whole dashboard (Esc or the chip's ✕ clears it).
 - **Key Cross-Filtering**: filtering by a note re-scales the time-of-day, day-of-week, weekly trend, punchcard, session-length histogram, cumulative curve, the hero/metrics, and the GitHub calendar (days that never played the key stay empty; the rest re-color relative to the strongest day). Note-specific intensity is per-key minutes approximated from each day's share of hits, kept at full precision so even rarely-played keys (e.g. C8) still render and re-scale to their real maximum.
-- **GitHub-Style Contribution Calendar**: practice time per day over the last year; hover any day for its exact minutes (the square highlights), click to jump the date picker, drag to brush-select a range (the region highlights while dragging).
+- **Actionable Insights**: a compact panel of range- and key-filter-aware highlights — best weekday, peak hour, best week, session lengths, consistency, streak, note density, and top note.
+- **GitHub-Style Contribution Calendar**: practice time per day over the last year; switch to a full calendar year from the archive years, hover any day for its exact minutes (the square highlights), click to jump the date picker, drag to brush-select a range (the region highlights while dragging).
 - **Key Usage Over Time**: a heatmap of all 88 keys (rows) across every week (columns), so you can spot register trends at a glance.
 - **Punchcard & Polar Charts**: time-of-day and day-of-week practice patterns.
 - **Per-Timeframe Analysis**: top-10 notes, weekly trend with a 7-day rolling average, monthly totals, and a cumulative practice-hours curve with a second series showing the running note count.
@@ -22,6 +23,7 @@ The original Python version took ~28 s to scan a real 1,597-file archive. The Ru
 - **Detail Overlay**: the six data-dense charts (calendar, key usage, punchcard, weekly trend, cumulative practice, per-key cumulative) expand to fill the browser tab with one click (`⛶`); Esc or a second click collapses it. The cumulative charts render **per week normally and per day in the overlay**, so the expanded view shows finer detail.
 - **Dark Mode (default)**: one-click toggle (persisted in `localStorage`), re-theming the whole page including every chart. Keyboard shortcuts: `1–4` timeframes, `←/→` shift, `t` theme, `Esc` clear filter.
 - **Watch Mode & Live Reload**: `--watch` incrementally re-parses new/changed MIDI files and regenerates the dashboard; adding `--serve` starts a local HTTP server so open browser tabs automatically reload when new practice is saved, keeping the selected date range and key filter.
+- **Persistent Parse Cache**: parsed sessions are cached between runs keyed by path, mtime, and size (default `$XDG_CACHE_HOME/pianoteq-tracker/parse-cache.json`); use `--cache-file PATH` to override or `--no-cache` to disable.
 
 ## Requirements
 
@@ -67,7 +69,9 @@ cargo run --release -p tracker-cli -- \
 The tool watches the archive directory, debounces bursts of writes (Pianoteq saving a session), re-parses **only** the new/changed files, and regenerates `index.html`. With `--serve` it listens on `http://127.0.0.1:8787/` (pass an address with `--serve 127.0.0.1:9000`, or use `:0` for an ephemeral port); as soon as a regenerated dashboard is published, every open browser tab reloads automatically. The page polls `/version` every 1.5 s (and when the tab regains focus), and the selected timeframe/date range and piano key filter are preserved across the reload via `sessionStorage`. New files appear in the dashboard without a manual refresh or re-run.
 
 `--serve` requires `--watch`. For a systemd user service, add `--serve` to the
-`ExecStart` command and open `http://127.0.0.1:8787/` in your browser.
+`ExecStart` command and open `http://127.0.0.1:8787/` in your browser. Parsed
+sessions are reused across restarts from the persistent parse cache; pass
+`--cache-file PATH` to store it elsewhere or `--no-cache` to disable it.
 
 ## Arch Linux / AUR Packaging
 
@@ -84,7 +88,7 @@ systemctl --user enable --now pianoteq-tracker-watch.service
 # then open http://127.0.0.1:8787/
 ```
 
-After editing the PKGBUILD or service file, update the service checksum in `sha256sums` and regenerate `.SRCINFO` with `make aur-srcinfo`.
+The systemd service skips starting until the Pianoteq archive directory exists (`ConditionPathExists=`); if Pianoteq creates it after login, start the user service again (`systemctl --user start pianoteq-tracker-watch.service`). After editing the PKGBUILD or service file, update the service checksum in `sha256sums` and regenerate `.SRCINFO` with `make aur-srcinfo`.
 
 ## License
 
@@ -93,8 +97,8 @@ Released into the public domain under the Unlicense — see [`LICENSE`](LICENSE)
 ## Project Layout
 
 - `crates/tracker-core` — pure logic: MIDI parsing, session aggregation, ranges, streaks (no I/O; unit tested).
-- `crates/tracker-cli` — the `pianoteq_tracker` binary: archive scanning, incremental watch mode, local live-reload server, HTML generation, wasm embedding (`src/store.rs`, `src/watch.rs`, `src/serve.rs`).
-- `crates/dashboard-wasm` — WASM chart rendering: canvas abstraction, color scales, and the 11 chart modules + piano/keyboard coloring.
+- `crates/tracker-cli` — the `pianoteq_tracker` binary: archive scanning, incremental watch mode, local live-reload server, HTML generation, wasm embedding (`src/lib.rs`, `src/store.rs`, `src/watch.rs`, `src/serve.rs`, `src/piano.rs`).
+- `crates/dashboard-wasm` — WASM chart rendering: canvas abstraction, color scales, and the 11 chart canvases (10 chart modules) + piano/keyboard coloring.
 - `packaging/aur` — Arch Linux / AUR packaging files (`PKGBUILD`, `.SRCINFO`, systemd user service).
 - `scripts/cdp` — headless-browser end-to-end test suites and helpers.
 
@@ -119,7 +123,7 @@ node scripts/cdp/hover.mjs   # tooltip content/position across all charts
 node scripts/cdp/dark.mjs    # dark default + light persistence
 ```
 
-Each CDP suite needs Node.js 18+ and a reachable Chromium/Chrome binary (default CDP ports `9333–9335`; see `scripts/cdp/helpers.mjs` and `scripts/cdp/README.md`). The suite checks are data-independent: expected values, practice dates, and brush coordinates are derived from the page's embedded `window.DATA`, so it works with any archive. See `packaging/aur` for the Arch package that builds and installs the tool (including the systemd user service with live reload).
+Each CDP suite needs Node.js 22+ (built-in global `fetch`/`WebSocket`) and a reachable Chromium/Chrome binary (default CDP ports `9333–9335`; see `scripts/cdp/helpers.mjs` and `scripts/cdp/README.md`). The suite checks are data-independent: expected values, practice dates, and brush coordinates are derived from the page's embedded `window.DATA`, so it works with any archive. See `packaging/aur` for the Arch package that builds and installs the tool (including the systemd user service with live reload).
 
 ## Data Parity Note
 

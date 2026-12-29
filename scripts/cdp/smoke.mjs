@@ -46,14 +46,19 @@ for (const [i, id] of CH.entries()) {
 // 2. Piano keys carry rich tooltip data matching the embedded records.
 const key = JSON.parse(
   await ev(`JSON.stringify((() => {
-    const k = document.getElementById('key-60');
-    const expected = window.DATA.records.reduce((s, r) => s + (r.hits[39] || 0), 0);
-    return { hits: k.dataset.hits, expected, pct: k.dataset.pct, vel: k.dataset.vel };
+    const totals = Array.from({ length: 88 }, (_, i) =>
+      window.DATA.records.reduce((s, r) => s + (r.hits[i] || 0), 0));
+    const idx = totals.findIndex((v) => v > 0);
+    if (idx < 0) return { missing: true };
+    const midi = 21 + idx;
+    const k = document.getElementById('key-' + midi);
+    return { midi, idx, hits: k.dataset.hits, expected: totals[idx], pct: k.dataset.pct, vel: k.dataset.vel };
   })())`),
 );
+const testMidi = key.missing ? 60 : key.midi;
 check(
   'piano data-hits',
-  /^[\d,]+$/.test(key.hits) && Number(key.hits.replace(/,/g, '')) === key.expected && key.expected > 0,
+  !key.missing && /^[\d,]+$/.test(key.hits) && Number(key.hits.replace(/,/g, '')) === key.expected && key.expected > 0,
   `${key.hits} (want ${key.expected})`,
 );
 check('piano data-pct', typeof key.pct === 'string' && key.pct.endsWith('%'), key.pct);
@@ -111,6 +116,19 @@ const populated = await ev(
 );
 check('all-time metric cards populated', JSON.parse(populated).every(Boolean), JSON.parse(populated).join(','));
 
+// 3b. Actionable insights panel is populated for the selected range.
+const insightState = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const items = [...document.querySelectorAll('#insight-list .insight')];
+    return { count: items.length, text: document.getElementById('insight-list').innerText };
+  })())`),
+);
+check(
+  'insights panel populated',
+  insightState.count > 0 && insightState.text.trim().length > 0,
+  `${insightState.count} items: ${insightState.text.replace(/\n/g, ' / ')}`,
+);
+
 // 4. Clicking a calendar day jumps the range picker.
 const clickedCell = JSON.parse(
   await ev(`JSON.stringify((() => {
@@ -146,8 +164,8 @@ await new Promise((r) => setTimeout(r, 300));
 // 6. Piano mode switch recolors keys.
 await ev(`window.pianoteq.set_piano_mode('velocity')`);
 await new Promise((r) => setTimeout(r, 150));
-const velBg = await ev(`document.getElementById('key-60').style.backgroundColor`);
-check('velocity mode recolors key-60', velBg.includes('255'), velBg);
+const velBg = await ev(`document.getElementById('key-${testMidi}').style.backgroundColor`);
+check('velocity mode recolors played key', velBg.includes('255'), velBg);
 await ev(`window.pianoteq.set_piano_mode('hits')`);
 await new Promise((r) => setTimeout(r, 150));
 
@@ -157,7 +175,7 @@ await new Promise((r) => setTimeout(r, 300));
 const heroAll = JSON.parse(
   await ev(`JSON.stringify({ time: document.getElementById('hero-time').innerText, delta: document.getElementById('hero-delta').innerText })`),
 );
-check('hero shows practice time', /\d+h/.test(heroAll.time), heroAll.time);
+check('hero shows practice time', /^(\d+h( \d+m)?|\d+m|\d+s)$/.test(heroAll.time), heroAll.time);
 check('all-time has no previous period', heroAll.delta === '', heroAll.delta);
 await ev(`document.getElementById('btn-month').click()`);
 await new Promise((r) => setTimeout(r, 300));
@@ -172,12 +190,13 @@ await new Promise((r) => setTimeout(r, 200));
 const calBefore = await ev(`document.getElementById('calendarChart').toDataURL()`);
 const dowBefore = await ev(`document.getElementById('dayOfWeekChart').toDataURL()`);
 await ev(`(() => {
-  const k = document.getElementById('key-60');
+  const k = document.getElementById('key-${testMidi}');
   k.dispatchEvent(new MouseEvent('click', { bubbles: true }));
 })()`);
 await new Promise((r) => setTimeout(r, 250));
 const filterChip = await ev(`document.getElementById('filter-chip').innerText`);
-check('key filter chip appears', filterChip.includes('C4'), filterChip);
+const filteredKeyName = await ev(`window.pianoteq.current_key()`);
+check('key filter chip appears', !!filteredKeyName && filterChip.includes(filteredKeyName), filterChip);
 const calFiltered = await ev(`document.getElementById('calendarChart').toDataURL()`);
 check('calendar re-scales on filter', calFiltered !== calBefore);
 const dowFiltered = await ev(`document.getElementById('dayOfWeekChart').toDataURL()`);
@@ -186,9 +205,10 @@ const filteredTime = Number(JSON.parse(await ev(`window.pianoteq.metrics()`)).pr
 const expectedFilteredTime = Number(
   await ev(`(() => {
     let total = 0;
+    const idx = ${testMidi} - 21;
     for (const r of window.DATA.records) {
       const hits = r.hits.reduce((a, b) => a + b, 0);
-      if (hits > 0) total += Math.floor(r.secs * ((r.hits[39] || 0) / hits));
+      if (hits > 0) total += Math.floor(r.secs * ((r.hits[idx] || 0) / hits));
     }
     return total;
   })()`),
@@ -203,6 +223,17 @@ await new Promise((r) => setTimeout(r, 250));
 check('filter clears', (await ev(`document.getElementById('filter-chip').classList.contains('hidden')`)));
 const calAfter = await ev(`document.getElementById('calendarChart').toDataURL()`);
 check('calendar restores after clear', calAfter === calBefore);
+
+// 8a. Keyboard activation (Enter/Space) on a piano key applies the same filter.
+await ev(`document.getElementById('key-${testMidi}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))`);
+await new Promise((r) => setTimeout(r, 250));
+check(
+  'keyboard activates piano key filter',
+  (await ev(`window.pianoteq.current_key()`)) === filteredKeyName,
+  await ev(`document.getElementById('filter-chip').innerText`),
+);
+await ev(`document.getElementById('clear-filter').click()`);
+await new Promise((r) => setTimeout(r, 250));
 
 // 8b. Filtering by a rarely-played key must still render every chart: fractional
 //     minutes keep sub-minute per-key values from rounding to zero.
@@ -237,21 +268,108 @@ check('range picker shows All Time', pickerLabel === 'All Time', pickerLabel);
 const noHash = await ev(`location.hash`);
 check('no url hash state', noHash === '', noHash);
 
+// 9.1 Calendar enhancement: year selector switches between full archive years
+//     and the default rolling 365-day window.
+const calYearTest = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const sel = document.getElementById('calendar-year');
+    const optionYears = [...sel.options].map(o => o.value);
+    const target = [...new Set(window.DATA.records.map(r => r.d.slice(0, 4)))]
+      .filter(y => optionYears.includes(y))
+      .sort()
+      .pop();
+    let yearCells = null;
+    if (target) {
+      sel.value = target;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+      const cs = JSON.parse(window.pianoteq.calendar_cells());
+      yearCells = {
+        count: cs.length,
+        first: cs[0]?.d,
+        last: cs[cs.length - 1]?.d,
+        allInYear: cs.every(c => c.d.startsWith(target)),
+      };
+    }
+    sel.value = '';
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    const defCells = JSON.parse(window.pianoteq.calendar_cells());
+    return { optionYears, target, yearCells, defCount: defCells.length };
+  })())`),
+);
+check(
+  'calendar year selector populated',
+  calYearTest.optionYears.includes('') && !!calYearTest.target,
+  calYearTest.optionYears.join(','),
+);
+check(
+  'calendar year view shows full year',
+  !calYearTest.target ||
+    (calYearTest.yearCells.allInYear &&
+      calYearTest.yearCells.count >= 365 &&
+      calYearTest.yearCells.first.endsWith('-01-01') &&
+      calYearTest.yearCells.last.endsWith('-12-31')),
+  JSON.stringify(calYearTest.yearCells),
+);
+check('calendar resets to 365-day view', calYearTest.defCount === 365, String(calYearTest.defCount));
+
+// 9a. Shift arrows move quick timeframes too (Today -> yesterday).
+const shifted = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const y = new Date();
+    y.setDate(y.getDate() - 1);
+    const yesterday = isoLocal(y);
+    document.getElementById('btn-today').click();
+    shiftRange(-1);
+    const s = document.getElementById('custom-start').value;
+    const e = document.getElementById('custom-end').value;
+    return { yesterday, s, e };
+  })())`),
+);
+check(
+  'shift arrows move quick timeframe',
+  shifted.s === shifted.yesterday && shifted.e === shifted.yesterday,
+  `${shifted.s} → ${shifted.e} (want ${shifted.yesterday})`,
+);
+const weekShift = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const sub = (iso, days) => {
+      const d = new Date(iso + 'T00:00:00Z');
+      d.setUTCDate(d.getUTCDate() + days);
+      return d.toISOString().split('T')[0];
+    };
+    const [ws, we] = rangeForTimeframe('week');
+    document.getElementById('btn-week').click();
+    shiftRange(-1);
+    return {
+      es: sub(ws, -7), ee: sub(we, -7),
+      s: document.getElementById('custom-start').value,
+      e: document.getElementById('custom-end').value,
+    };
+  })())`),
+);
+check(
+  'shift arrows move week timeframe',
+  weekShift.s === weekShift.es && weekShift.e === weekShift.ee,
+  `${weekShift.s} → ${weekShift.e} (want ${weekShift.es} → ${weekShift.ee})`,
+);
+await ev(`document.getElementById('btn-all').click()`);
+await new Promise((r) => setTimeout(r, 200));
+
 // 9b. Brush-to-select on the calendar: pointerdown on the first practice day
 //     and pointerup on the last practice day sets that date range in the
 //     picker (and suppresses the click handler).
 const brushDates = JSON.parse(
   await ev(`JSON.stringify((() => {
     const cells = JSON.parse(window.pianoteq.calendar_cells());
-    const dates = [...new Set(window.DATA.records.map(r => r.d))].sort();
-    const a = cells.find(c => c.d === dates[0]);
-    const b = cells.find(c => c.d === dates[dates.length - 1]);
-    if (!a || !b || a.d === b.d) return { error: 'need at least two practice dates' };
+    const dateSet = new Set(window.DATA.records.map(r => r.d));
+    const practice = cells.filter(c => dateSet.has(c.d));
+    const a = practice[0], b = practice[practice.length - 1];
+    if (!a || !b || a.d === b.d) return { error: 'need at least two practice dates in visible calendar' };
     const c = document.getElementById('calendarChart');
     const r = c.getBoundingClientRect();
     c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + a.x + a.w / 2, clientY: r.top + a.y + a.h / 2, bubbles: true }));
     window.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + b.x + b.w / 2, clientY: r.top + b.y + b.h / 2, bubbles: true }));
-    return { start: dates[0], end: dates[dates.length - 1] };
+    return { start: a.d, end: b.d };
   })())`),
 );
 await new Promise((r) => setTimeout(r, 200));
@@ -459,6 +577,6 @@ check('canvas restored after close', ovEsc.h < 380, `h=${ovEsc.h}`);
 // 11. No uncaught console exceptions.
 check('no console errors', logs.length === 0, logs.slice(0, 3).join('; '));
 
-close();
+await close();
 console.log(failures.length ? `\n${failures.length} FAILED` : '\nAll checks passed');
 process.exit(failures.length ? 1 : 0);

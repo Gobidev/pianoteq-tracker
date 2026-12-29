@@ -15,6 +15,6 @@ pkgbase = pianoteq-tracker-git
 	source = pianoteq-tracker::git+https://github.com/Gobidev/pianoteq-tracker.git
 	source = pianoteq-tracker-watch.service
 	sha256sums = SKIP
-	sha256sums = c572913054ab83a24b239cf45a4666d249c28b08348ad62dfd6aa68ae932184e
+	sha256sums = d6b786933eaec91501cca4ff5ddc9b1919dc0dad68579444decb42fcfcb7aef9
 
 pkgname = pianoteq-tracker-git

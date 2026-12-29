@@ -14,7 +14,7 @@ conflicts=('pianoteq-tracker')
 source=("pianoteq-tracker::git+${url}.git"
         "pianoteq-tracker-watch.service")
 sha256sums=('SKIP'
-            'c572913054ab83a24b239cf45a4666d249c28b08348ad62dfd6aa68ae932184e')
+            'd6b786933eaec91501cca4ff5ddc9b1919dc0dad68579444decb42fcfcb7aef9')
 
 pkgver() {
     cd "$srcdir/pianoteq-tracker"

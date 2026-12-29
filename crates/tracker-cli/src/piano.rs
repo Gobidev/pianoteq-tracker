@@ -19,8 +19,8 @@ pub fn piano_html() -> String {
 
         html.push_str("  <div class=\"key-group\">\n");
         html.push_str(&format!(
-            "    <div id=\"key-{}\" class=\"white-key\" data-note=\"{}\" data-hits=\"0\"><div class=\"key-bar\" id=\"keybar-{}\"></div></div>\n",
-            note, name, note
+            "    <div id=\"key-{}\" class=\"white-key\" data-note=\"{}\" data-hits=\"0\" role=\"button\" tabindex=\"0\" aria-label=\"{} key\"><div class=\"key-bar\" id=\"keybar-{}\"></div></div>\n",
+            note, name, name, note
         ));
 
         if has_black {
@@ -28,8 +28,8 @@ pub fn piano_html() -> String {
             let black_mod = (black_note % 12) as usize;
             let black_name = format!("{}{}", NOTE_NAMES[black_mod], (black_note / 12) - 1);
             html.push_str(&format!(
-                "    <div id=\"key-{}\" class=\"black-key\" data-note=\"{}\" data-hits=\"0\"></div>\n",
-                black_note, black_name
+                "    <div id=\"key-{}\" class=\"black-key\" data-note=\"{}\" data-hits=\"0\" role=\"button\" tabindex=\"0\" aria-label=\"{} key\"></div>\n",
+                black_note, black_name, black_name
             ));
             note += 2;
         } else {
@@ -59,4 +59,32 @@ fn white_index(midi: i32) -> i32 {
     (21..midi)
         .filter(|&n| matches!(n % 12, 0 | 2 | 4 | 5 | 7 | 9 | 11))
         .count() as i32
+}
+
+#[cfg(test)]
+mod tests {
+    use super::piano_html;
+
+    #[test]
+    fn generates_88_keys_and_octave_labels() {
+        let html = piano_html();
+        assert_eq!(html.matches("<div class=\"key-group\">").count(), 52);
+        for midi in 21..=108 {
+            assert!(
+                html.contains(&format!("id=\"key-{midi}\"")),
+                "missing key {midi}"
+            );
+        }
+        // 52 white keys and 36 black keys.
+        assert_eq!(html.matches("white-key").count(), 52);
+        assert_eq!(html.matches("black-key").count(), 36);
+        for label in ["C1", "C4", "C8"] {
+            assert!(
+                html.contains(&format!(">{label}</span>")),
+                "missing {label}"
+            );
+        }
+        assert!(html.contains("aria-label=\"C4 key\""));
+        assert!(html.contains("role=\"button\""));
+    }
 }
