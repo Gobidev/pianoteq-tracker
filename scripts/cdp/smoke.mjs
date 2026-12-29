@@ -43,14 +43,19 @@ for (const [i, id] of CH.entries()) {
   check(`chart ${id} has pixels`, coverage[i] > 0.05, 'mean=' + coverage[i].toFixed(2));
 }
 
-// 2. Piano keys carry rich tooltip data.
+// 2. Piano keys carry rich tooltip data matching the embedded records.
 const key = JSON.parse(
   await ev(`JSON.stringify((() => {
     const k = document.getElementById('key-60');
-    return { hits: k.dataset.hits, pct: k.dataset.pct, vel: k.dataset.vel };
+    const expected = window.DATA.records.reduce((s, r) => s + (r.hits[39] || 0), 0);
+    return { hits: k.dataset.hits, expected, pct: k.dataset.pct, vel: k.dataset.vel };
   })())`),
 );
-check('piano data-hits', /[\d,]+/.test(key.hits) && Number(key.hits.replace(/,/g, '')) > 10000, key.hits);
+check(
+  'piano data-hits',
+  /^[\d,]+$/.test(key.hits) && Number(key.hits.replace(/,/g, '')) === key.expected && key.expected > 0,
+  `${key.hits} (want ${key.expected})`,
+);
 check('piano data-pct', typeof key.pct === 'string' && key.pct.endsWith('%'), key.pct);
 check('piano data-vel', Number(key.vel) > 0, key.vel);
 
@@ -107,14 +112,21 @@ const populated = await ev(
 check('all-time metric cards populated', JSON.parse(populated).every(Boolean), JSON.parse(populated).join(','));
 
 // 4. Clicking a calendar day jumps the range picker.
-await ev(`(() => {
-  const c = document.getElementById('calendarChart');
-  const r = c.getBoundingClientRect();
-  c.dispatchEvent(new MouseEvent('click', { clientX: r.left + r.width * 0.5, clientY: r.top + r.height * 0.28, bubbles: true }));
-})()`);
-await new Promise((r) => setTimeout(r, 200));
-const picked = await ev(`document.getElementById('custom-start').value`);
-check('calendar click sets date picker', /^\d{4}-\d{2}-\d{2}$/.test(picked), picked);
+const clickedCell = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const cells = JSON.parse(window.pianoteq.calendar_cells());
+    const cell = cells[Math.floor(cells.length / 2)];
+    const c = document.getElementById('calendarChart');
+    const r = c.getBoundingClientRect();
+    c.dispatchEvent(new MouseEvent('click', {
+      clientX: r.left + cell.x + cell.w / 2,
+      clientY: r.top + cell.y + cell.h / 2,
+      bubbles: true,
+    }));
+    return { date: cell.d, picked: document.getElementById('custom-start').value };
+  })())`),
+);
+check('calendar click sets date picker', clickedCell.picked === clickedCell.date, `${clickedCell.picked} (want ${clickedCell.date})`);
 await ev(`document.getElementById('btn-all').click()`);
 await new Promise((r) => setTimeout(r, 200));
 
@@ -171,7 +183,21 @@ check('calendar re-scales on filter', calFiltered !== calBefore);
 const dowFiltered = await ev(`document.getElementById('dayOfWeekChart').toDataURL()`);
 check('day-of-week adheres to filter', dowFiltered !== dowBefore);
 const filteredTime = Number(JSON.parse(await ev(`window.pianoteq.metrics()`)).practice_time);
-check('metrics filter to the key', filteredTime > 0 && filteredTime < 357417, 'minutes=' + filteredTime);
+const expectedFilteredTime = Number(
+  await ev(`(() => {
+    let total = 0;
+    for (const r of window.DATA.records) {
+      const hits = r.hits.reduce((a, b) => a + b, 0);
+      if (hits > 0) total += Math.floor(r.secs * ((r.hits[39] || 0) / hits));
+    }
+    return total;
+  })()`),
+);
+check(
+  'metrics filter to the key',
+  filteredTime > 0 && filteredTime === expectedFilteredTime,
+  `got=${filteredTime} want=${expectedFilteredTime}`,
+);
 await ev(`document.getElementById('clear-filter').click()`);
 await new Promise((r) => setTimeout(r, 250));
 check('filter clears', (await ev(`document.getElementById('filter-chip').classList.contains('hidden')`)));
@@ -211,32 +237,49 @@ check('range picker shows All Time', pickerLabel === 'All Time', pickerLabel);
 const noHash = await ev(`location.hash`);
 check('no url hash state', noHash === '', noHash);
 
-// 9b. Brush-to-select on the calendar: pointerdown + pointerup across cells
-//     sets a date range in the picker (and suppresses the click handler).
-//     x∈[0.62,0.9] at weekday row y=0.25 spans Apr–Jun 2026 (archive data).
-await ev(`(() => {
-  const c = document.getElementById('calendarChart');
-  const r = c.getBoundingClientRect();
-  c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + r.width * 0.62, clientY: r.top + r.height * 0.25, bubbles: true }));
-  window.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + r.width * 0.9, clientY: r.top + r.height * 0.25, bubbles: true }));
-})()`);
+// 9b. Brush-to-select on the calendar: pointerdown on the first practice day
+//     and pointerup on the last practice day sets that date range in the
+//     picker (and suppresses the click handler).
+const brushDates = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const cells = JSON.parse(window.pianoteq.calendar_cells());
+    const dates = [...new Set(window.DATA.records.map(r => r.d))].sort();
+    const a = cells.find(c => c.d === dates[0]);
+    const b = cells.find(c => c.d === dates[dates.length - 1]);
+    if (!a || !b || a.d === b.d) return { error: 'need at least two practice dates' };
+    const c = document.getElementById('calendarChart');
+    const r = c.getBoundingClientRect();
+    c.dispatchEvent(new PointerEvent('pointerdown', { clientX: r.left + a.x + a.w / 2, clientY: r.top + a.y + a.h / 2, bubbles: true }));
+    window.dispatchEvent(new PointerEvent('pointerup', { clientX: r.left + b.x + b.w / 2, clientY: r.top + b.y + b.h / 2, bubbles: true }));
+    return { start: dates[0], end: dates[dates.length - 1] };
+  })())`),
+);
 await new Promise((r) => setTimeout(r, 200));
 const brushRange = JSON.parse(
   await ev(`JSON.stringify([document.getElementById('custom-start').value, document.getElementById('custom-end').value])`),
 );
 check(
   'calendar brush sets range',
-  /^\d{4}-\d{2}-\d{2}$/.test(brushRange[0]) && /^\d{4}-\d{2}-\d{2}$/.test(brushRange[1]) && brushRange[0] < brushRange[1],
+  !brushDates.error && brushRange[0] === brushDates.start && brushRange[1] === brushDates.end,
   brushRange.join(' → '),
 );
-const brushTime = Number(JSON.parse(await ev(`window.pianoteq.metrics()`)).practice_time);
-check('calendar brush filters charts', brushTime > 0 && brushTime < 357417, 'minutes=' + brushTime);
+const brushCheck = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const s = document.getElementById('custom-start').value;
+    const e = document.getElementById('custom-end').value;
+    let expected = 0;
+    for (const r of window.DATA.records) if (r.d >= s && r.d <= e) expected += r.secs;
+    return { actual: Number(JSON.parse(window.pianoteq.metrics()).practice_time), expected };
+  })())`),
+);
+check(
+  'calendar brush filters charts',
+  brushCheck.expected > 0 && brushCheck.actual === brushCheck.expected,
+  `got=${brushCheck.actual} want=${brushCheck.expected}`,
+);
 await ev(`document.getElementById('btn-all').click()`);
 await new Promise((r) => setTimeout(r, 200));
 
-// 9b1. Drag highlight matches the filtered range: every cell whose date falls
-//      between the brush start/end is highlighted (full columns), even when
-//      the pointer only sweeps a short vertical span.
 // 9b1. Drag highlight matches the filtered range: every cell whose date falls
 //      between the brush start/end is highlighted (full columns), even when
 //      the pointer only sweeps a short vertical span.
@@ -303,8 +346,20 @@ check(
   /^\d{4}-\d{2}-\d{2}$/.test(weekRange[0]) && /^\d{4}-\d{2}-\d{2}$/.test(weekRange[1]) && weekRange[0] < weekRange[1],
   weekRange.join(' → '),
 );
-const weekTime = Number(JSON.parse(await ev(`window.pianoteq.metrics()`)).practice_time);
-check('weekly brush filters charts', weekTime > 0 && weekTime < 357417, 'minutes=' + weekTime);
+const weekCheck = JSON.parse(
+  await ev(`JSON.stringify((() => {
+    const s = document.getElementById('custom-start').value;
+    const e = document.getElementById('custom-end').value;
+    let expected = 0;
+    for (const r of window.DATA.records) if (r.d >= s && r.d <= e) expected += r.secs;
+    return { actual: Number(JSON.parse(window.pianoteq.metrics()).practice_time), expected };
+  })())`),
+);
+check(
+  'weekly brush filters charts',
+  weekCheck.expected > 0 && weekCheck.actual === weekCheck.expected,
+  `got=${weekCheck.actual} want=${weekCheck.expected}`,
+);
 await ev(`document.getElementById('btn-all').click()`);
 
 // 9d. Empty state: a future range with no practice shows the notice.

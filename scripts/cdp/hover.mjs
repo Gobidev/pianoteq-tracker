@@ -66,7 +66,7 @@ await ev(`window.__hover('punchcardChart', (11.5) / 24, (4.5) / 7)`);
 await new Promise((r) => setTimeout(r, 80));
 t = await tip();
 check('punchcard tooltip', t.display === 'block' && t.text.includes('—'), t.text);
-await ev(`window.__hover('punchcardChart', 0.985, 0.5)`);
+await ev(`window.__hover('punchcardChart', 0.999, 0.5)`);
 await new Promise((r) => setTimeout(r, 80));
 t = await tip();
 check('punchcard margin hides', t.display === 'none', t.display);

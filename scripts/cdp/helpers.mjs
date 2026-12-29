@@ -51,7 +51,14 @@ export async function launchAndConnect(target, port) {
       /* not up yet */
     }
   }
-  await new Promise((r) => (ws.onopen = r));
+  if (!ws) {
+    chrome.kill();
+    throw new Error(`could not connect to Chromium on port ${port} (is ${chromeBin} installed?)`);
+  }
+  await new Promise((resolve, reject) => {
+    ws.onopen = resolve;
+    ws.onerror = () => reject(new Error('DevTools WebSocket connection failed'));
+  });
 
   let id = 0;
   const pending = new Map();
@@ -78,5 +85,12 @@ export async function launchAndConnect(target, port) {
   const ev = async (expr) =>
     (await send('Runtime.evaluate', { expression: expr, returnByValue: true })).result.value;
 
-  return { ev, logs, close: () => chrome.kill() };
+  return {
+    ev,
+    logs,
+    close: () => {
+      ws.close();
+      chrome.kill();
+    },
+  };
 }
