@@ -4,3 +4,5 @@ __pycache__/
 crates/tracker-cli/wasm/
 /target/
 
+
+/2026/
