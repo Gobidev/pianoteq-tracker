@@ -88,6 +88,7 @@ fn generates_html_from_fixture_tree() {
         verbose: 0,
         wasm_dir: dir.join("no-wasm-here"),
         watch: false,
+        serve: None,
     };
     run(&args).unwrap();
 
@@ -122,6 +123,9 @@ fn generates_html_from_fixture_tree() {
         "topNotesChart",
         "weeklyChart",
         "monthlyChart",
+        "histogramChart",
+        "cumulativeChart",
+        "keyCumulativeChart",
     ] {
         assert!(html.contains(&format!("id=\"{}\"", id)), "missing {id}");
     }
@@ -140,6 +144,7 @@ fn errors_when_no_midi_files() {
         verbose: 0,
         wasm_dir: dir.join("no-wasm-here"),
         watch: false,
+        serve: None,
     };
     assert!(run(&args).is_err());
     std::fs::remove_dir_all(&dir).ok();
@@ -187,6 +192,25 @@ fn store_reconciles_incrementally() {
     assert_eq!(store.records().len(), 2);
 
     // Stable again.
+    assert!(!store.reconcile(&input, 2).unwrap());
+
+    // A modified file (different length) is detected and re-parsed.
+    write_midi(
+        &input,
+        "2026-04-04 1000 (Saturday) 1 notes, 60 seconds.mid",
+        &[note_on(60, 1), note_on(60, 2), note_on(60, 3)],
+    );
+    assert!(store.reconcile(&input, 2).unwrap());
+    assert_eq!(store.parsed_count(), 2);
+    assert_eq!(
+        store
+            .records()
+            .iter()
+            .find(|r| r.date.to_string() == "2026-04-04")
+            .unwrap()
+            .notes,
+        3
+    );
     assert!(!store.reconcile(&input, 2).unwrap());
 
     std::fs::remove_dir_all(&dir).ok();

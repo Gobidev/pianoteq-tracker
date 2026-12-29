@@ -13,6 +13,7 @@ use log::{info, warn};
 use notify::RecursiveMode;
 use notify_debouncer_full::{new_debouncer, DebounceEventResult};
 
+use crate::serve::LiveReload;
 use crate::store::FileStore;
 use crate::{build_and_write, Args};
 
@@ -21,7 +22,12 @@ const DEBOUNCE: Duration = Duration::from_secs(2);
 
 /// Watch `args.input` for new/changed MIDI files and regenerate the dashboard
 /// after a debounce period. Blocks forever; returns only on error.
-pub fn watch(args: &Args, store: &mut FileStore, wasm: &Option<(String, String)>) -> Result<()> {
+pub fn watch(
+    args: &Args,
+    store: &mut FileStore,
+    wasm: &Option<(String, String)>,
+    live: Option<&LiveReload>,
+) -> Result<()> {
     let (tx, rx) = mpsc::channel::<()>();
     let mut debouncer = new_debouncer(DEBOUNCE, None, move |result: DebounceEventResult| {
         if let Err(errors) = result {
@@ -47,7 +53,7 @@ pub fn watch(args: &Args, store: &mut FileStore, wasm: &Option<(String, String)>
                 // Drain extra wakeups so one burst of files = one regen.
                 while rx.try_recv().is_ok() {}
                 match store.reconcile(&args.input, args.jobs) {
-                    Ok(true) => match build_and_write(args, store, wasm) {
+                    Ok(true) => match build_and_write(args, store, wasm, live) {
                         Ok(()) => {
                             info!("Regenerated {} after archive change", args.output.display())
                         }

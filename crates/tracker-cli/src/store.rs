@@ -47,26 +47,16 @@ impl FileStore {
             files.len(),
             input.display()
         );
-        let parsed = parse_files(&files, jobs);
+        let mut parsed: HashMap<PathBuf, ParsedSession> = parse_files(&files, jobs)
+            .into_iter()
+            .map(|(path, meta, data)| (path, (meta, data)))
+            .collect();
 
         let mut by_path: HashMap<PathBuf, Stored> = HashMap::with_capacity(files.len());
-        for path in &files {
-            by_path.insert(
-                path.clone(),
-                Stored {
-                    stat: stat_file(path),
-                    parsed: None,
-                },
-            );
-        }
-        for (path, meta, data) in parsed {
-            by_path.insert(
-                path.clone(),
-                Stored {
-                    stat: stat_file(&path),
-                    parsed: Some((meta, data)),
-                },
-            );
+        for path in files {
+            let stat = stat_file(&path);
+            let parsed = parsed.remove(&path);
+            by_path.insert(path, Stored { stat, parsed });
         }
         FileStore { by_path }
     }
@@ -174,14 +164,20 @@ pub fn find_midi(input: &Path) -> Vec<PathBuf> {
 
 /// Parse every file in parallel into `(path, meta, note_data)` pairs.
 fn parse_files(files: &[PathBuf], jobs: usize) -> Vec<(PathBuf, SessionMeta, NoteData)> {
-    rayon::ThreadPoolBuilder::new()
+    let parse = || {
+        files
+            .par_iter()
+            .filter_map(|path| parse_file(path).map(|(meta, data)| (path.clone(), meta, data)))
+            .collect()
+    };
+    match rayon::ThreadPoolBuilder::new()
         .num_threads(jobs.max(1))
-        .build_global()
-        .ok();
-    files
-        .par_iter()
-        .filter_map(|path| parse_file(path).map(|(meta, data)| (path.clone(), meta, data)))
-        .collect()
+        .build()
+    {
+        Ok(pool) => pool.install(parse),
+        // Fall back to rayon's global pool if a local pool can't be created.
+        Err(_) => parse(),
+    }
 }
 
 /// Parse one file's name + MIDI body, returning `None` if it isn't a valid

@@ -1,4 +1,5 @@
 pub mod piano;
+pub mod serve;
 pub mod store;
 pub mod watch;
 
@@ -11,6 +12,7 @@ use base64::Engine;
 use clap::Parser;
 use log::{info, warn};
 
+use serve::LiveReload;
 use store::FileStore;
 use tracker_core::{dashboard_data, DayRecord};
 
@@ -50,6 +52,18 @@ pub struct Args {
     /// whenever MIDI files are added, changed, or removed.
     #[arg(long)]
     pub watch: bool,
+
+    /// Serve the dashboard from a local HTTP server and auto-refresh open pages
+    /// when the archive changes. Pass an address or use the default
+    /// `127.0.0.1:8787` (requires `--watch`). Port `0` picks a free port.
+    #[arg(
+        long,
+        value_name = "ADDR",
+        num_args = 0..=1,
+        default_missing_value = "127.0.0.1:8787",
+        requires = "watch"
+    )]
+    pub serve: Option<String>,
 }
 
 fn default_jobs() -> usize {
@@ -97,10 +111,22 @@ pub fn run(args: &Args) -> Result<()> {
         );
     }
 
-    build_and_write(args, &store, &wasm)?;
+    let live = match &args.serve {
+        Some(addr) => {
+            let live = LiveReload::start(addr)?;
+            info!(
+                "Serving dashboard at {}/ (auto-refreshes when the archive changes)",
+                live.url()
+            );
+            Some(live)
+        }
+        None => None,
+    };
+
+    build_and_write(args, &store, &wasm, live.as_ref())?;
 
     if args.watch {
-        watch::watch(args, &mut store, &wasm)?;
+        watch::watch(args, &mut store, &wasm, live.as_ref())?;
     }
     Ok(())
 }
@@ -110,13 +136,18 @@ pub fn build_and_write(
     args: &Args,
     store: &FileStore,
     wasm: &Option<(String, String)>,
+    live: Option<&LiveReload>,
 ) -> Result<()> {
     let start = Instant::now();
 
     let records: Vec<DayRecord> = store.records();
     let data = dashboard_data(&records);
     let json = serde_json::to_string(&data).context("serialize dashboard data")?;
-    let html = render_html(&json, &data.generated_at, wasm.clone());
+    let live_meta = live.map(|l| (l.url(), l.next_version()));
+    let live_refs = live_meta
+        .as_ref()
+        .map(|(url, version)| (url.as_str(), version.as_str()));
+    let html = render_html_with_live(&json, &data.generated_at, wasm.clone(), live_refs);
 
     if let Some(parent) = args.output.parent() {
         if !parent.as_os_str().is_empty() {
@@ -125,6 +156,9 @@ pub fn build_and_write(
     }
     std::fs::write(&args.output, &html)
         .with_context(|| format!("write {}", args.output.display()))?;
+    if let (Some(live), Some((_, version))) = (live, &live_meta) {
+        live.publish(version, &html);
+    }
 
     let practice_hours = records.iter().map(|r| r.duration).sum::<u64>() as f64 / 3600.0;
     let total_notes: u64 = records.iter().map(|r| r.notes).sum();
@@ -157,6 +191,9 @@ struct IndexTemplate {
     has_wasm: bool,
     wasm_glue: String,
     wasm_b64: String,
+    has_live: bool,
+    live_url: String,
+    live_version: String,
 }
 
 /// Load the wasm-bindgen web glue + wasm binary and prepare them for inlining.
@@ -207,7 +244,20 @@ fn load_wasm(dir: &Path) -> Option<(String, String)> {
 
 /// Render the self-contained dashboard HTML.
 pub fn render_html(data_json: &str, generated_at: &str, wasm: Option<(String, String)>) -> String {
+    render_html_with_live(data_json, generated_at, wasm, None)
+}
+
+fn render_html_with_live(
+    data_json: &str,
+    generated_at: &str,
+    wasm: Option<(String, String)>,
+    live: Option<(&str, &str)>,
+) -> String {
     let (wasm_glue, wasm_b64) = wasm.unwrap_or_default();
+    let (has_live, live_url, live_version) = match live {
+        Some((url, version)) => (true, url.to_string(), version.to_string()),
+        None => (false, String::new(), String::new()),
+    };
     IndexTemplate {
         generated_at: generated_at.to_string(),
         data_json: data_json.to_string(),
@@ -215,7 +265,32 @@ pub fn render_html(data_json: &str, generated_at: &str, wasm: Option<(String, St
         has_wasm: !wasm_glue.is_empty(),
         wasm_glue,
         wasm_b64,
+        has_live,
+        live_url,
+        live_version,
     }
     .render()
     .expect("render dashboard template")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::render_html_with_live;
+
+    #[test]
+    fn embeds_live_reload_config_only_when_serving() {
+        let plain = render_html_with_live("{}", "2026-04-02 12:00:00", None, None);
+        assert!(!plain.contains("window.PIANOTEQ_LIVE = {"));
+
+        let live = render_html_with_live(
+            "{}",
+            "2026-04-02 12:00:00",
+            None,
+            Some(("http://127.0.0.1:8787", "123-4")),
+        );
+        assert!(live.contains(
+            r#"window.PIANOTEQ_LIVE = { url: "http://127.0.0.1:8787", version: "123-4" };"#
+        ));
+        assert!(live.contains("/version"));
+    }
 }

@@ -456,6 +456,9 @@
 </div>
 
 <script>
+    {% if has_live %}
+    window.PIANOTEQ_LIVE = { url: "{{ live_url }}", version: "{{ live_version }}" };
+    {% endif %}
     const DATA = {{ data_json|safe }};
     window.DATA = DATA;
 
@@ -487,13 +490,42 @@
         } else {
             return ['1970-01-01', '9999-12-31'];
         }
-        const iso = (d) => d.toISOString().split('T')[0];
-        return [iso(start), iso(end)];
+        return [isoLocal(start), isoLocal(end)];
     }
 
     function isoLocal(d) {
         const y = d.getFullYear(), m = String(d.getMonth() + 1).padStart(2, '0'), day = String(d.getDate()).padStart(2, '0');
         return y + '-' + m + '-' + day;
+    }
+
+    // Keep the selected range across live-reload refreshes (per browser tab).
+    function saveViewState() {
+        try {
+            const start = document.getElementById('custom-start').value;
+            const end = document.getElementById('custom-end').value;
+            const active = document.querySelector('#timeframe-group .btn.active');
+            sessionStorage.setItem('pianoteq-range', JSON.stringify({
+                start, end, tf: active ? active.id.replace('btn-', '') : null,
+            }));
+        } catch (e) {}
+    }
+
+    function restoreViewState() {
+        try {
+            const raw = sessionStorage.getItem('pianoteq-range');
+            if (!raw) return;
+            const st = JSON.parse(raw);
+            const isIso = (v) => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v);
+            if (isIso(st.start) && isIso(st.end)) {
+                document.getElementById('custom-start').value = st.start;
+                document.getElementById('custom-end').value = st.end;
+                document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.remove('active'));
+                document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
+            } else if (st.tf && document.getElementById('btn-' + st.tf)) {
+                document.querySelectorAll('#timeframe-group .btn').forEach(b => b.classList.toggle('active', b.id === 'btn-' + st.tf));
+                document.querySelectorAll('#preset-chips .chip').forEach(c => c.classList.remove('active'));
+            }
+        } catch (e) {}
     }
 
     function setQuickStats(tf) {
@@ -529,13 +561,13 @@
         refresh();
     }
 
-    // Shift the active custom range (or today) by its own span.
+    // Shift the active custom range (or today) by its own inclusive length.
     function shiftRange(dir) {
         const s = document.getElementById('custom-start').value;
         const e = document.getElementById('custom-end').value;
         const spanMs = (new Date(e + 'T00:00:00Z').getTime() - new Date(s + 'T00:00:00Z').getTime()) || 0;
         if (s && e) {
-            const step = spanMs || 86400000;
+            const step = spanMs + 86400000;
             const ns = new Date(new Date(s + 'T00:00:00Z').getTime() + dir * step);
             const ne = new Date(new Date(e + 'T00:00:00Z').getTime() + dir * step);
             document.getElementById('custom-start').value = ns.toISOString().split('T')[0];
@@ -562,20 +594,23 @@
         else if (s && e) r = [s, e];
         else r = rangeForTimeframe(tfBtn ? tfBtn.id.replace('btn-', '') : 'all');
         currentRange = r;
+        saveViewState();
+        let m = {};
         if (window.pianoteq.ready) {
             window.pianoteq.set_range(r[0], r[1]);
-            updateMetrics(JSON.parse(window.pianoteq.metrics()));
+            m = JSON.parse(window.pianoteq.metrics());
+            updateMetrics(m);
             updateHero(JSON.parse(window.pianoteq.hero()));
         } else {
-            updateMetrics({});
+            updateMetrics(m);
             updateHero({});
         }
         updateRangeLabel(r);
-        updateEmptyState();
+        updateEmptyState(m);
     }
 
-    function updateEmptyState() {
-        const m = JSON.parse(window.pianoteq.ready ? window.pianoteq.metrics() : '{}');
+    function updateEmptyState(m) {
+        if (!m) m = JSON.parse(window.pianoteq.ready ? window.pianoteq.metrics() : '{}');
         document.getElementById('empty-notice').classList.toggle('hidden', (m.practice_time || 0) > 0);
     }
 
@@ -686,6 +721,10 @@
         chip.classList.toggle('hidden', !show);
         btn.classList.toggle('hidden', !show);
         if (show) chip.innerText = 'Filtered by ' + name;
+        try {
+            if (show) sessionStorage.setItem('pianoteq-key', name);
+            else sessionStorage.removeItem('pianoteq-key');
+        } catch (e) {}
     }
 
     // ----- Range picker popup calendar -----
@@ -699,7 +738,7 @@
     }
     function openPicker() {
         const s = document.getElementById('custom-start').value;
-        const ref = s ? new Date(s + 'T00:00:00Z') : new Date();
+        const ref = s ? new Date(s + 'T00:00:00') : new Date();
         pickerMonth = new Date(ref.getFullYear(), ref.getMonth(), 1);
         pickerStart = null;
         renderPicker();
@@ -977,7 +1016,7 @@
         else if (e.key === 'ArrowLeft') shiftRange(-1);
         else if (e.key === 'ArrowRight') shiftRange(1);
         else if (e.key === 't' || e.key === 'T') toggleTheme();
-        else if (e.key === 'Escape') clearFilter();
+        else if (e.key === 'Escape' && !document.querySelector('.card.fs-open')) clearFilter();
     });
 
     // WebAssembly bootstrap — filled in by the dashboard-wasm build.
@@ -991,8 +1030,38 @@
         calendar_cells: () => '[]',
         resize: () => {}, set_focus: () => {},
     };
+    restoreViewState();
     applyTheme(document.documentElement.dataset.theme === 'dark');
     refresh();
+
+    // Live reload: when the dashboard is served by `--serve`, poll the local
+    // server and reload as soon as a regenerated page is published.
+    (function () {
+        const live = window.PIANOTEQ_LIVE;
+        if (!live || !live.url) return;
+        const base = live.url.replace(/\/$/, '');
+        let checking = false;
+        async function check() {
+            if (checking) return;
+            checking = true;
+            try {
+                const res = await fetch(base + '/version', { cache: 'no-store' });
+                if (res.ok) {
+                    const version = (await res.text()).trim();
+                    if (version && version !== live.version) location.reload();
+                }
+            } catch (e) {
+                // The server may not be running (e.g. plain file:// usage);
+                // keep showing the static dashboard.
+            } finally {
+                checking = false;
+            }
+        }
+        setInterval(check, 1500);
+        document.addEventListener('visibilitychange', function () {
+            if (!document.hidden) check();
+        });
+    })();
 </script>
 
 {% if has_wasm %}
@@ -1024,6 +1093,13 @@
         set_focus: (id) => set_focus(id),
     };
     init(JSON.stringify(DATA));
+    try {
+        const savedKey = sessionStorage.getItem('pianoteq-key');
+        if (savedKey) {
+            window.pianoteq.set_key_filter_name(savedKey);
+            updateFilterBar(window.pianoteq.current_key());
+        }
+    } catch (e) {}
     window.pianoteq.set_theme(document.documentElement.dataset.theme === 'dark');
     refresh();
     syncCalOverlay(); // load calendar cell geometry now that wasm is ready
