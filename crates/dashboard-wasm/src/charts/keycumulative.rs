@@ -4,7 +4,7 @@
 //! chart stays readable with 88 overlapping curves.
 
 use crate::canvas::Canvas;
-use crate::charts::{draw_grid, fmt_time, nice_step, Theme};
+use crate::charts::{draw_grid, fmt_time, nice_step, short_date, Theme};
 use tracker_core::{note_name, MIDI_MIN};
 
 const NUM_KEYS: usize = 88;
@@ -79,22 +79,18 @@ pub fn hit_key(w: f64, h: f64, series: &[(String, [f64; 88])], x: f64, y: f64) -
 
 /// Tooltip for the point under `(x, y)`: the nearest key's cumulative total.
 pub fn hit_test(w: f64, h: f64, series: &[(String, [f64; 88])], x: f64, y: f64) -> Option<String> {
-    let rows = cumulative(series);
+    let k = hit_key(w, h, series, x, y)?;
     let n = series.len();
-    if n == 0 {
-        return None;
-    }
+    let rows = cumulative(series);
     let (x0, _y0, plot_w, _plot_h) = plot_area(w, h);
     let slot = plot_w / n as f64;
     let i = (((x - x0) / slot) as usize).min(n - 1);
-    hit_key(w, h, series, x, y).map(|k| {
-        format!(
-            "{} — {} — {}",
-            note_name(MIDI_MIN + k as u8),
-            series[i].0,
-            fmt_time(rows[i][k])
-        )
-    })
+    Some(format!(
+        "{} — {} — {}",
+        note_name(MIDI_MIN + k as u8),
+        series[i].0,
+        fmt_time(rows[i][k])
+    ))
 }
 
 /// Draw every key's cumulative practice line for the passed bucket series.
@@ -208,7 +204,7 @@ pub fn keycumulative(
     for (i, (label, _)) in series.iter().enumerate() {
         if i % every == 0 {
             canvas.text(
-                &label[5..],
+                short_date(label),
                 px(i),
                 y0 + plot_h + 10.0,
                 theme.muted,

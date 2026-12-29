@@ -2,7 +2,7 @@
 //! and notes played (line), each scaled to its own axis over the same weeks.
 
 use crate::canvas::Canvas;
-use crate::charts::{draw_grid, fmt_count, fmt_time, nice_step, Theme};
+use crate::charts::{draw_grid, fmt_count, fmt_time, nice_step, short_date, Theme};
 
 const MARGIN_LEFT: f64 = 52.0;
 const MARGIN_RIGHT: f64 = 58.0;
@@ -183,7 +183,7 @@ pub fn cumulative(
     for (i, (week, _)) in weekly.iter().enumerate() {
         if i % every == 0 {
             canvas.text(
-                &week[5..],
+                short_date(week),
                 px(i),
                 y0 + plot_h + 10.0,
                 theme.muted,

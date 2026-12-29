@@ -108,3 +108,29 @@ pub fn histogram(canvas: &dyn Canvas, counts: &[u64; BUCKETS], theme: &Theme) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn assigns_durations_to_buckets() {
+        assert_eq!(bucket(0), 0);
+        assert_eq!(bucket(1), 0);
+        assert_eq!(bucket(300), 0);
+        assert_eq!(bucket(301), 1);
+        assert_eq!(bucket(3600), 11);
+        assert_eq!(bucket(3601), BUCKETS - 1);
+        assert_eq!(bucket(u32::MAX), BUCKETS - 1);
+    }
+
+    #[test]
+    fn counts_sessions_per_bucket() {
+        let counts = counts(&[0, 60, 299, 300, 301, 3599, 3600, 7200]);
+        assert_eq!(counts[0], 4);
+        assert_eq!(counts[1], 1);
+        assert_eq!(counts[11], 2);
+        assert_eq!(counts[12], 1);
+        assert_eq!(counts.iter().sum::<u64>(), 8);
+    }
+}

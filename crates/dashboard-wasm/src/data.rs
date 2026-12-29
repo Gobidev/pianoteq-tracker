@@ -3,8 +3,12 @@
 //! The CLI pre-aggregates everything into per-day [`DayRecordJson`]s; the WASM
 //! keeps them in memory and derives every chart series from the range slice.
 
+use std::collections::HashMap;
+
 use chrono::{Datelike, Duration, NaiveDate};
-use tracker_core::{note_name, DashboardData, DayRecordJson, SessionRecordJson, MIDI_MIN};
+use tracker_core::{
+    note_index, note_name, DashboardData, DayRecordJson, SessionRecordJson, MIDI_MIN,
+};
 
 /// Practice seconds -> minutes. Kept at full precision so key-filtered series
 /// (even rarely-played keys with only seconds of attributable practice) keep
@@ -81,11 +85,12 @@ pub struct Dataset {
 impl Dataset {
     pub fn from_json(data_json: &str) -> Result<Self, String> {
         let data: DashboardData = serde_json::from_str(data_json).map_err(|e| e.to_string())?;
+        let filtered = (0..data.records.len()).collect();
         Ok(Self {
             records: data.records,
             sessions: data.sessions,
             range: ("1970-01-01".into(), "9999-12-31".into()),
-            filtered: Vec::new(),
+            filtered,
             key: None,
         })
     }
@@ -136,17 +141,7 @@ impl Dataset {
     /// when no filter is active. Uses the key's share of the day's hits as an
     /// approximation (per-key seconds are not stored).
     pub fn share(&self, r: &DayRecordJson) -> f64 {
-        match self.key {
-            None => 1.0,
-            Some(k) => {
-                let total: u64 = r.hits.iter().map(|&h| h as u64).sum();
-                if total == 0 {
-                    return 0.0;
-                }
-                let idx = (k as usize) - MIDI_MIN as usize;
-                r.hits.get(idx).copied().unwrap_or(0) as f64 / total as f64
-            }
-        }
+        key_share(r, self.key)
     }
 
     /// Weekly practice minutes within the range (scaled by the key filter),
@@ -190,14 +185,14 @@ impl Dataset {
     /// dropped; survivors are clamped to at least 1 second so a rare key still
     /// shows up in the session-length histogram. Feeds the histogram.
     pub fn sessions_secs_for_key(&self) -> Vec<u32> {
+        let shares: HashMap<&str, f64> = self
+            .records
+            .iter()
+            .map(|r| (r.d.as_str(), self.share(r)))
+            .collect();
         self.sessions_in_range()
             .filter_map(|s| {
-                let share = self
-                    .records
-                    .iter()
-                    .find(|r| r.d == s.d)
-                    .map(|r| self.share(r))
-                    .unwrap_or(0.0);
+                let share = shares.get(s.d.as_str()).copied().unwrap_or(0.0);
                 if share <= 0.0 {
                     None
                 } else {
@@ -212,7 +207,7 @@ impl Dataset {
     pub fn monthly(&self) -> Vec<(String, f64)> {
         let mut months: Vec<(String, f64)> = Vec::new();
         for r in self.all() {
-            let key = r.d[..7].to_string();
+            let key = r.d.get(..7).unwrap_or(&r.d).to_string();
             match months.last_mut() {
                 Some((k, v)) if *k == key => *v += r.secs as f64,
                 _ => months.push((key, r.secs as f64)),
@@ -237,17 +232,7 @@ pub fn aggregate<'a>(
 
     for r in records {
         let total_hits: u64 = r.hits.iter().map(|&h| h as u64).sum();
-        let share = match key {
-            None => 1.0,
-            Some(k) => {
-                if total_hits > 0 {
-                    let idx = (k as usize) - MIDI_MIN as usize;
-                    r.hits.get(idx).copied().unwrap_or(0) as f64 / total_hits as f64
-                } else {
-                    0.0
-                }
-            }
-        };
+        let share = key_share(r, key);
 
         for (h, secs) in r.hr.iter().enumerate() {
             stats.time_of_day[h] += *secs as f64 * share;
@@ -263,10 +248,10 @@ pub fn aggregate<'a>(
         // just the filtered key's hits when one is active.
         let notes_attr: u64 = match key {
             None => total_hits,
-            Some(k) => {
-                let idx = (k as usize) - MIDI_MIN as usize;
-                r.hits.get(idx).copied().unwrap_or(0) as u64
-            }
+            Some(k) => note_index(k)
+                .and_then(|idx| r.hits.get(idx))
+                .copied()
+                .unwrap_or(0) as u64,
         };
         // Per-key practice minutes for this day (all keys, unfiltered) via the
         // day-share approximation — the cumulative-per-key chart always shows
@@ -285,24 +270,24 @@ pub fn aggregate<'a>(
         stats.key_days_minutes.push((r.d.clone(), kmin));
 
         let week_start = date - Duration::days(dow as i64);
-        let key = week_start.format("%Y-%m-%d").to_string();
+        let week_key = week_start.format("%Y-%m-%d").to_string();
         match weeks.last_mut() {
-            Some((k, v, n)) if *k == key => {
+            Some((k, v, n)) if *k == week_key => {
                 *v += r.secs as f64 * share;
                 *n += notes_attr;
             }
-            _ => weeks.push((key.clone(), r.secs as f64 * share, notes_attr)),
+            _ => weeks.push((week_key.clone(), r.secs as f64 * share, notes_attr)),
         }
         match key_weeks_min.last_mut() {
-            Some((k, arr)) if *k == key => {
+            Some((k, arr)) if *k == week_key => {
                 for (i, v) in kmin.iter().enumerate() {
                     arr[i] += *v;
                 }
             }
-            _ => key_weeks_min.push((key.clone(), kmin)),
+            _ => key_weeks_min.push((week_key.clone(), kmin)),
         }
         match key_weeks.last_mut() {
-            Some((k, arr)) if *k == key => {
+            Some((k, arr)) if *k == week_key => {
                 for (i, h) in r.hits.iter().enumerate() {
                     arr[i] += *h as u64;
                 }
@@ -312,7 +297,7 @@ pub fn aggregate<'a>(
                 for (i, h) in r.hits.iter().enumerate() {
                     arr[i] += *h as u64;
                 }
-                key_weeks.push((key, arr));
+                key_weeks.push((week_key, arr));
             }
         }
 
@@ -368,7 +353,152 @@ pub fn aggregate<'a>(
     stats
 }
 
+/// Fraction of a day's practice attributable to `key`, or `1.0` when no key
+/// filter is active. Invalid/out-of-range keys attribute nothing.
+fn key_share(r: &DayRecordJson, key: Option<u8>) -> f64 {
+    let Some(k) = key else { return 1.0 };
+    let total: u64 = r.hits.iter().map(|&h| h as u64).sum();
+    if total == 0 {
+        return 0.0;
+    }
+    note_index(k)
+        .and_then(|idx| r.hits.get(idx))
+        .copied()
+        .unwrap_or(0) as f64
+        / total as f64
+}
+
 fn parse_date(s: &str) -> NaiveDate {
     NaiveDate::parse_from_str(s, "%Y-%m-%d")
         .unwrap_or_else(|_| NaiveDate::from_ymd_opt(1970, 1, 1).unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn day(d: &str, secs: u32, hour: usize, notes: &[(u8, u32, u32)]) -> serde_json::Value {
+        let mut hits = vec![0u32; 88];
+        let mut vel = vec![0u32; 88];
+        for &(midi, count, avg_vel) in notes {
+            let idx = note_index(midi).unwrap();
+            hits[idx] = count;
+            vel[idx] = count * avg_vel;
+        }
+        let mut hr = vec![0u32; 24];
+        hr[hour] = secs;
+        serde_json::json!({
+            "d": d,
+            "secs": secs,
+            "sessions": 1,
+            "max": secs,
+            "notes": hits.iter().sum::<u32>(),
+            "hits": hits,
+            "vel": vel,
+            "hr": hr,
+        })
+    }
+
+    fn dataset() -> Dataset {
+        let data = serde_json::json!({
+            "generated_at": "2026-04-06 12:00:00",
+            "records": [
+                day("2026-04-02", 120, 10, &[(60, 3, 100), (72, 1, 80)]),
+                day("2026-04-06", 60, 11, &[(60, 1, 90)]),
+            ],
+            "sessions": [
+                { "d": "2026-04-02", "start_secs": 36000, "secs": 120, "notes": 4 },
+                { "d": "2026-04-06", "start_secs": 39600, "secs": 60, "notes": 1 },
+            ],
+        });
+        Dataset::from_json(&data.to_string()).unwrap()
+    }
+
+    #[test]
+    fn aggregates_unfiltered_series() {
+        let ds = dataset();
+        let stats = ds.range_stats();
+        assert_eq!(stats.time_of_day[10], 2.0);
+        assert_eq!(stats.time_of_day[11], 1.0);
+        assert_eq!(stats.day_of_week[3], 2.0); // Thursday
+        assert_eq!(stats.day_of_week[0], 1.0); // Monday
+        assert_eq!(
+            stats.weekly,
+            vec![
+                ("2026-03-30".to_string(), 2.0),
+                ("2026-04-06".to_string(), 1.0)
+            ]
+        );
+        assert_eq!(
+            stats.weekly_notes,
+            vec![("2026-03-30".to_string(), 4), ("2026-04-06".to_string(), 1)]
+        );
+        assert_eq!(
+            stats.top_notes,
+            vec![("C4".to_string(), 4), ("C5".to_string(), 1)]
+        );
+        assert_eq!(stats.velocity[note_index(60).unwrap()], 97.5);
+        assert_eq!(stats.velocity[note_index(72).unwrap()], 80.0);
+        assert_eq!(ds.sessions_secs_for_key(), vec![120, 60]);
+        assert_eq!(ds.monthly(), vec![("2026-04".to_string(), 3.0)]);
+    }
+
+    #[test]
+    fn key_filter_scales_by_daily_hit_share() {
+        let mut ds = dataset();
+        ds.set_key_filter(60);
+        let stats = ds.range_stats();
+        assert_eq!(stats.time_of_day[10], 1.5); // 120s * 3/4
+        assert_eq!(stats.time_of_day[11], 1.0); // 60s * 1/1
+        assert_eq!(stats.weekly[0].1, 1.5);
+        assert_eq!(stats.weekly_notes[0].1, 3);
+        assert_eq!(
+            stats.daily,
+            vec![
+                ("2026-04-02".to_string(), 1.5),
+                ("2026-04-06".to_string(), 1.0)
+            ]
+        );
+        assert_eq!(
+            stats.daily_notes,
+            vec![("2026-04-02".to_string(), 3), ("2026-04-06".to_string(), 1)]
+        );
+        assert_eq!(
+            ds.calendar_minutes(),
+            vec![
+                ("2026-04-02".to_string(), 1.5),
+                ("2026-04-06".to_string(), 1.0)
+            ]
+        );
+        assert_eq!(ds.sessions_secs_for_key(), vec![90, 60]);
+        // The per-key cumulative series stays unfiltered.
+        assert_eq!(stats.key_weeks[0].1[note_index(72).unwrap()], 1);
+        assert_eq!(stats.hits[note_index(72).unwrap()], 1);
+    }
+
+    #[test]
+    fn range_and_key_filter_change_derived_series() {
+        let mut ds = dataset();
+        ds.set_range("2026-04-02".into(), "2026-04-02".into());
+        assert_eq!(ds.range_stats().weekly.len(), 1);
+        assert_eq!(ds.sessions_secs_for_key(), vec![120]);
+        ds.set_key_filter(72);
+        assert_eq!(ds.sessions_secs_for_key(), vec![30]); // 120s * 1/4
+        ds.clear_key_filter();
+        assert_eq!(ds.sessions_secs_for_key(), vec![120]);
+    }
+
+    #[test]
+    fn invalid_key_matches_nothing() {
+        let mut ds = dataset();
+        ds.set_key_filter(10);
+        assert_eq!(ds.share(ds.all().next().unwrap()), 0.0);
+        assert!(ds.sessions_secs_for_key().is_empty());
+        let stats = ds.range_stats();
+        assert_eq!(stats.time_of_day.iter().sum::<f64>(), 0.0);
+        assert_eq!(
+            stats.top_notes,
+            vec![("C4".to_string(), 4), ("C5".to_string(), 1)]
+        );
+    }
 }

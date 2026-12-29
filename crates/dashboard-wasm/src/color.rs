@@ -99,8 +99,45 @@ fn lerp_hex(a: &str, b: &str, t: f64) -> String {
 
 fn hex_rgb(s: &str) -> (u8, u8, u8) {
     let h = s.trim_start_matches('#');
-    let r = u8::from_str_radix(&h[0..2], 16).unwrap_or(0);
-    let g = u8::from_str_radix(&h[2..4], 16).unwrap_or(0);
-    let b = u8::from_str_radix(&h[4..6], 16).unwrap_or(0);
-    (r, g, b)
+    let channel = |i: usize| {
+        h.get(i..i + 2)
+            .and_then(|v| u8::from_str_radix(v, 16).ok())
+            .unwrap_or(0)
+    };
+    (channel(0), channel(2), channel(4))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calendar_scale_buckets() {
+        assert_eq!(calendar_color(0.0), "#ebedf0");
+        assert_eq!(calendar_color(15.0), "#a7f3d0");
+        assert_eq!(calendar_color(45.0), "#34d399");
+        assert_eq!(calendar_color(90.0), "#10b981");
+        assert_eq!(calendar_color(90.1), "#047857");
+        assert_eq!(calendar_color_scaled(0.0, 100.0), "#ebedf0");
+        assert_eq!(calendar_color_scaled(100.0, 100.0), "#047857");
+    }
+
+    #[test]
+    fn interpolates_palette_and_colors() {
+        assert_eq!(punchcard_color(0.0), "#f6faaa");
+        assert_eq!(punchcard_color(1.0), "#9E0142");
+        assert_eq!(velocity_color(0.0), "rgb(0, 255, 0)");
+        assert_eq!(velocity_color(127.0), "rgb(255, 0, 0)");
+        assert_eq!(hits_color(0.0, true), "#000000");
+        assert_eq!(hits_color(0.0, false), "#ffffff");
+        assert!(hits_color(1.0, false).starts_with("rgb(255, 0, 0)"));
+    }
+
+    #[test]
+    fn malformed_hex_does_not_panic() {
+        assert_eq!(hex_rgb("#"), (0, 0, 0));
+        assert_eq!(hex_rgb("#12"), (0x12, 0, 0));
+        assert_eq!(hex_rgb("not-a-color"), (0, 0, 0));
+        assert_eq!(hex_rgb("#aabbcc"), (0xaa, 0xbb, 0xcc));
+    }
 }

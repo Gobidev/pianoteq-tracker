@@ -12,7 +12,7 @@ mod data;
 
 use canvas::{Canvas, WasmCanvas};
 use data::Dataset;
-use tracker_core::{MIDI_MAX, MIDI_MIN, NUM_KEYS};
+use tracker_core::{note_index, MIDI_MAX, MIDI_MIN, NUM_KEYS};
 
 thread_local! {
     static APP: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
@@ -298,6 +298,9 @@ pub fn current_piano_mode() -> String {
 /// piano and the key×week grid, and all derived series are re-scaled.
 #[wasm_bindgen]
 pub fn set_key_filter(midi: u8) {
+    if note_index(midi).is_none() {
+        return; // outside the 88-key range
+    }
     APP.with(|slot| {
         if let Some(app) = slot.borrow().as_deref() {
             *app.key_filter.borrow_mut() = Some(midi);
@@ -352,14 +355,18 @@ fn midi_from_name(name: &str) -> Option<u8> {
         "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
     ];
     let name = name.trim();
-    if name.len() < 2 {
+    let mut chars = name.chars();
+    let oct = chars.next_back()?;
+    let letter = chars.as_str();
+    if letter.is_empty() || !oct.is_ascii_digit() {
         return None;
     }
-    let (letter, oct) = name.split_at(name.len() - 1);
-    let octave: i32 = oct.parse().ok()?;
-    let n = NAMES.iter().position(|&x| x == letter)? as i32;
+    let octave = oct.to_digit(10)? as i32;
+    let n = NAMES.iter().position(|&x| x.eq_ignore_ascii_case(letter))? as i32;
     let midi = 12 * (octave + 1) + n;
-    (21..=108).contains(&midi).then_some(midi as u8)
+    (MIDI_MIN as i32..=MIDI_MAX as i32)
+        .contains(&midi)
+        .then_some(midi as u8)
 }
 
 /// Headline hero data for the current range: practice seconds, the previous
@@ -685,5 +692,35 @@ fn render_piano(app: &App) {
             color::hits_color(value / max_count as f64, is_black(midi))
         };
         el.style().set_property("background-color", &bg).ok();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::midi_from_name;
+    use tracker_core::note_name;
+
+    #[test]
+    fn parses_note_names() {
+        assert_eq!(midi_from_name("C4"), Some(60));
+        assert_eq!(midi_from_name("A0"), Some(21));
+        assert_eq!(midi_from_name("C8"), Some(108));
+        assert_eq!(midi_from_name("F#3"), Some(54));
+        assert_eq!(midi_from_name(" c4 "), Some(60));
+        assert_eq!(note_name(60), "C4");
+    }
+
+    #[test]
+    fn rejects_invalid_note_names() {
+        assert_eq!(midi_from_name(""), None);
+        assert_eq!(midi_from_name("C"), None);
+        assert_eq!(midi_from_name("H4"), None);
+        assert_eq!(midi_from_name("C9"), None);
+        assert_eq!(midi_from_name("G#9"), None);
+        assert_eq!(midi_from_name("C-1"), None);
+        assert_eq!(midi_from_name("4"), None);
+        assert_eq!(midi_from_name("C4x"), None);
+        assert_eq!(midi_from_name("é4"), None);
+        assert_eq!(midi_from_name("C🎹"), None);
     }
 }

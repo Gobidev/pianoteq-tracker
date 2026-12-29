@@ -2,7 +2,7 @@
 //! colored by hit count. Rows run high note (C8, top) to low note (A0, bottom).
 
 use crate::canvas::Canvas;
-use crate::charts::{fmt_count, Theme};
+use crate::charts::{fmt_count, short_date, Theme};
 use crate::color::key_heat_color;
 use tracker_core::{note_name, MIDI_MIN};
 
@@ -136,7 +136,7 @@ pub fn keygrid(
     for (col, (week, _)) in key_weeks.iter().enumerate() {
         if col % every == 0 {
             canvas.text(
-                &week[5..],
+                short_date(week),
                 x0 + (col as f64 + 0.5) * cell_w,
                 y0 + plot_h + 10.0,
                 theme.muted,

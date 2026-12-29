@@ -84,7 +84,7 @@ impl Ingest {
 
     /// Finalize into chronologically sorted daily records.
     pub fn finish(mut self) -> Vec<DayRecord> {
-        self.sessions.sort_by_key(|s| s.start);
+        self.sessions.sort_by_key(|s| (s.start, s.end, s.notes));
         let mut by_date: HashMap<NaiveDate, Vec<SessionRecord>> = HashMap::new();
         for s in &self.sessions {
             by_date.entry(s.start.date()).or_default().push(*s);

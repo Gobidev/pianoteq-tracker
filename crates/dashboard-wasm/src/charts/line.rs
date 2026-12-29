@@ -1,7 +1,7 @@
 //! Weekly trend line chart with a 7-point rolling average.
 
 use crate::canvas::Canvas;
-use crate::charts::{draw_grid, fmt_time, Theme};
+use crate::charts::{draw_grid, fmt_time, short_date, Theme};
 
 const BLUE: &str = "#3b82f6";
 const AMBER: &str = "#f59e0b";
@@ -130,8 +130,14 @@ pub fn weekly(canvas: &dyn Canvas, weeks: &[(String, f64)], theme: &Theme) {
     let every = weeks.len().div_ceil(6).max(1);
     for (i, (key, _)) in weeks.iter().enumerate() {
         if i % every == 0 {
-            let label = key[5..].to_string(); // "YYYY-MM-DD" -> "MM-DD"
-            canvas.text(&label, x(i), y0 + plot_h + 8.0, theme.muted, 10.0, "center");
+            canvas.text(
+                short_date(key),
+                x(i),
+                y0 + plot_h + 8.0,
+                theme.muted,
+                10.0,
+                "center",
+            );
         }
     }
 }

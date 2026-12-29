@@ -88,6 +88,11 @@ pub fn fmt_time(minutes: f64) -> String {
     format!("{}m", minutes.round() as i64)
 }
 
+/// Abbreviated `MM-DD` date for an ISO `YYYY-MM-DD` label.
+pub fn short_date(iso: &str) -> &str {
+    iso.get(5..).unwrap_or(iso)
+}
+
 /// Pick a clean axis step (1/2/5 × 10^k) so that `max / step` ≈ target ticks.
 /// Steps below one (minutes) are allowed so sparsely key-filtered charts scale
 /// to their real (sub-minute) maximums.

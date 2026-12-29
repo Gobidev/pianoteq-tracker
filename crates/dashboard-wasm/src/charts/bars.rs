@@ -35,10 +35,9 @@ pub fn hit_test(
     }
     let slot = plot_w / values.len() as f64;
     let i = ((x - x0) / slot) as usize;
-    if i >= values.len() {
-        return None;
-    }
-    Some(format!("{}: {}", labels[i], fmt_time(values[i])))
+    let value = values.get(i)?;
+    let label = labels.get(i).map(String::as_str).unwrap_or("");
+    Some(format!("{}: {}", label, fmt_time(*value)))
 }
 
 /// Draw a labeled vertical bar chart.
